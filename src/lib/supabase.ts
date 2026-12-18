@@ -277,9 +277,18 @@ export async function signUpWithPassword(input: {
     console.error('password sign-up failed', error);
     throw new Error(error.message.toLowerCase().includes('already registered')
       ? 'هذا البريد مسجل مسبقاً. استخدم تسجيل الدخول.'
-      : authErrorMessage(error, 'تعذّر إنشاء الحساب. حاول مرة أخرى.'));
+      : isWeakPasswordError(error)
+        ? 'كلمة السر ضعيفة وسهلة التخمين. اختر كلمة سر أقوى: 8 أحرف على الأقل مع أرقام وحروف كبيرة وصغيرة.'
+        : authErrorMessage(error, 'تعذّر إنشاء الحساب. حاول مرة أخرى.'));
   }
   await sendEmailOtp(email, false);
+}
+
+// Supabase rejects passwords found in breach lists with code "weak_password";
+// surface that as a clear Arabic message instead of the generic fallback.
+function isWeakPasswordError(error: { code?: string; message?: string }): boolean {
+  if (error.code === 'weak_password') return true;
+  return /weak[\s_-]?password|easy to guess/i.test(error.message ?? '');
 }
 
 export async function verifyEmailOtp(email: string, token: string): Promise<void> {
