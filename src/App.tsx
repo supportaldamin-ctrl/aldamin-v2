@@ -564,7 +564,10 @@ function Home({ onOpenBuyer, onLoggedOut }: { onOpenBuyer: (id: string) => void;
         .order('created_at', { ascending: false }),
       fetchBankAccounts(profile.id),
     ]);
-    if (createdRes.error) setError('تعذّر تحميل العمليات. حاول مرة أخرى.');
+    if (createdRes.error) {
+      console.error('guarantees query failed', { created: createdRes.error, buyer: buyerRes.error, seller: sellerRes.error });
+      setError(`تعذّر تحميل العمليات: ${createdRes.error.message}`);
+    }
     const seen = new Set<string>();
     const all = [
       ...((createdRes.data ?? []) as Guarantee[]),
@@ -1651,7 +1654,10 @@ function GuaranteeDetailPage({ id, onBack }: { id: string; onBack: () => void })
       .select('*')
       .eq('id', id)
       .maybeSingle();
-    if (err) setError('تعذّر تحميل عملية الضامن.');
+    if (err) {
+      console.error('guarantee load failed', err);
+      setError(`تعذّر تحميل عملية الضامن: ${err.message}`);
+    }
     else if (!data) setError('لم يتم العثور على هذه العملية. تأكد من الرابط.');
     else {
       const row = data as Guarantee;

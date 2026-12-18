@@ -96,7 +96,7 @@ export async function fetchPaymentAccounts(): Promise<PaymentAccount[]> {
     .select('*')
     .order('is_primary', { ascending: false })
     .order('created_at', { ascending: true });
-  if (error) return [];
+  if (error) console.error('fetchPaymentAccounts failed', error);
   return (data ?? []) as PaymentAccount[];
 }
 
@@ -124,13 +124,14 @@ export interface BankAccount {
 }
 
 export async function fetchBankAccounts(profileId: string): Promise<BankAccount[]> {
-  const { data } = await supabase
+  const { data: accountsData, error: accountsError } = await supabase
     .from('bank_accounts')
     .select('*')
     .eq('profile_id', profileId)
     .order('is_primary', { ascending: false })
     .order('created_at', { ascending: true });
-  if (data && data.length > 0) return data as BankAccount[];
+  if (accountsError) console.error('fetchBankAccounts failed', accountsError);
+  if (accountsData && accountsData.length > 0) return accountsData as BankAccount[];
   // Legacy fallback: profiles created before multi-account support may only
   // carry bank/bank_account columns directly.
   const { data: profile } = await supabase
@@ -383,11 +384,12 @@ export function toEnglishDigits(input: string | null | undefined): string {
 export async function findGuaranteeByTxNumber(raw: string): Promise<Guarantee | null> {
   const digits = toEnglishDigits(raw).replace(/\D/g, '');
   if (!digits) return null;
-  const { data } = await supabase
+  const { data, error } = await supabase
     .from('guarantees')
     .select('*')
     .eq('tx_number', digits)
     .maybeSingle();
+  if (error) console.error('findGuaranteeByTxNumber failed', error);
   return (data as Guarantee) ?? null;
 }
 
