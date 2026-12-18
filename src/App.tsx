@@ -54,9 +54,9 @@ import {
   type BankAccount,
   PAYMENT_ACCOUNT,
   DISPUTE_EVIDENCE_HOURS,
-  signInWithPhone,
-  signUpWithPhone,
-  registerBuyerAfterPayment,
+  sendEmailOtp,
+  verifyEmailOtp,
+  syncProfileAfterOtp,
   updateProfileDetails,
   findGuaranteeByTxNumber,
   toEnglishDigits,
@@ -164,12 +164,7 @@ export default function App() {
     return <Welcome onStart={() => setHash({ name: 'login' })} />;
   }
   if (route.name === 'login') {
-    return <LoginPage onDone={(returning, isAdmin) => {
-      if (isAdmin) {
-        try { sessionStorage.setItem(ADMIN_SESSION_KEY, '1'); } catch { /* ignore */ }
-        setHash({ name: 'admin' });
-        return;
-      }
+    return <LoginPage onDone={(returning) => {
       try { sessionStorage.setItem('dhamin_welcome_back', returning ? '1' : '0'); } catch { /* ignore */ }
       setHash({ name: 'home' });
     }} onBack={() => setHash({ name: 'welcome' })} />;
@@ -281,52 +276,55 @@ function FintechGridBackdrop() {
   );
 }
 
-function LoginPage({ onDone, onBack }: { onDone: (returning: boolean, isAdmin: boolean) => void; onBack: () => void }) {
+function LoginPage({ onDone, onBack }: { onDone: (returning: boolean) => void; onBack: () => void }) {
   const [mode, setMode] = useState<'login' | 'register'>('login');
+  const [email, setEmail] = useState('');
   const [phone, setPhone] = useState('');
   const [name, setName] = useState('');
-  const [password, setPassword] = useState('');
-  const [showPass, setShowPass] = useState(false);
+  const [otp, setOtp] = useState('');
+  const [otpSent, setOtpSent] = useState(false);
   const [busy, setBusy] = useState(false);
   const [err, setErr] = useState<string | null>(null);
   const [notice, setNotice] = useState<string | null>(null);
-  const [duplicatePhone, setDuplicatePhone] = useState(false);
+
+  function resetOtp() {
+    setOtpSent(false);
+    setOtp('');
+    setErr(null);
+    setNotice(null);
+  }
 
   async function submit(e: React.FormEvent) {
     e.preventDefault();
     setErr(null);
     setNotice(null);
-    setDuplicatePhone(false);
-    if (!phone.trim()) return setErr('يرجى إدخال رقم الهاتف.');
+    if (otpSent && !/^\d{6}$/.test(otp.trim())) return setErr('أدخل رمز التحقق المكوّن من 6 أرقام.');
+    if (!email.trim()) return setErr('يرجى إدخال بريدك الإلكتروني.');
+    if (!phone.trim()) return setErr('يرجى إدخال رقم الهاتف للتواصل عبر واتساب.');
     if (mode === 'register' && !name.trim()) return setErr('يرجى إدخال اسمك الكامل.');
-    if (!password.trim()) return setErr('يرجى إدخال كلمة السر.');
     setBusy(true);
     try {
-      if (mode === 'login' && normalizePhone(phone) === ADMIN_PHONE) {
-        // Admin signs in with the admin phone + the admin code as password.
-        if (password.trim() !== '111') {
-          setErr('كلمة السر غير صحيحة. حاول مرة أخرى.');
-          setBusy(false);
-          return;
-        }
-        onDone(false, true);
+      if (!otpSent) {
+        await sendEmailOtp(email, mode === 'register');
+        setOtpSent(true);
+        setNotice('أرسلنا رمزاً من 6 أرقام إلى بريدك الإلكتروني.');
         return;
       }
-      if (mode === 'register') {
-        const { returning } = await signUpWithPhone(phone, name, password);
-        onDone(returning, false);
-        return;
-      }
-      const res = await signInWithPhone(phone, password);
-      onDone(res.returning, false);
+      await verifyEmailOtp(email, otp);
+      const profile = await syncProfileAfterOtp({
+        email,
+        phone,
+        name: name || phone,
+        createProfile: mode === 'register',
+      });
+      onDone(mode === 'login');
     } catch (ex) {
-      if (ex instanceof Error && ex.message) {
-        setErr(ex.message);
-        setDuplicatePhone(mode === 'register' && ex.message.includes('مسجل'));
-      } else {
-        console.error('login failed', ex);
-        setErr('تعذّر تسجيل الدخول. تحقق من اتصالك بالإنترنت وحاول مرة أخرى.');
+      if (ex instanceof Error && ex.message) setErr(ex.message);
+      else {
+        console.error('email OTP login failed', ex);
+        setErr('تعذّر إكمال تسجيل الدخول. حاول مرة أخرى.');
       }
+    } finally {
       setBusy(false);
     }
   }
@@ -351,14 +349,14 @@ function LoginPage({ onDone, onBack }: { onDone: (returning: boolean, isAdmin: b
           <div className="mb-5 grid grid-cols-2 gap-1 rounded-full bg-gray-100 p-1">
             <button
               type="button"
-              onClick={() => { setMode('login'); setErr(null); setNotice(null); setDuplicatePhone(false); }}
+              onClick={() => { setMode('login'); resetOtp(); }}
               className={`rounded-full py-2 text-sm font-bold transition ${mode === 'login' ? 'bg-[#0F172A] text-white shadow-sm' : 'text-slate-500 hover:text-slate-700'}`}
             >
               تسجيل الدخول
             </button>
             <button
               type="button"
-              onClick={() => { setMode('register'); setErr(null); setNotice(null); setDuplicatePhone(false); }}
+              onClick={() => { setMode('register'); resetOtp(); }}
               className={`rounded-full py-2 text-sm font-bold transition ${mode === 'register' ? 'bg-[#0F172A] text-white shadow-sm' : 'text-slate-500 hover:text-slate-700'}`}
             >
               حساب جديد
@@ -376,67 +374,44 @@ function LoginPage({ onDone, onBack }: { onDone: (returning: boolean, isAdmin: b
                 />
               </Field>
             )}
-            <Field label="رقم الهاتف" icon={<Phone className="h-4 w-4" />}>
+            <Field label="البريد الإلكتروني" icon={<MessageCircle className="h-4 w-4" />}>
               <input
-                value={phone}
-                onChange={(e) => {
-                  setPhone(toEnglishDigits(e.target.value));
-                  setErr(null);
-                }}
-                placeholder="09xxxxxxxxx"
+                type="email"
+                value={email}
+                onChange={(e) => { setEmail(e.target.value); setErr(null); }}
+                placeholder="name@example.com"
                 dir="ltr"
-                inputMode="numeric"
+                autoComplete="email"
                 autoFocus
                 className={loginInputCls}
               />
             </Field>
-            <Field label="كلمة السر" icon={<Lock className="h-4 w-4" />}>
-              <div className="relative">
-                <input
-                  type={showPass ? 'text' : 'password'}
-                  value={password}
-                  onChange={(e) => {
-                    setPassword(e.target.value);
-                    setErr(null);
-                  }}
-                  placeholder={mode === 'register' ? 'اختر كلمة سر (4 أحرف على الأقل)' : 'كلمة السر الخاصة بك'}
-                  dir="ltr"
-                  className={`${loginInputCls} pl-10`}
-                />
-                <button
-                  type="button"
-                  onClick={() => setShowPass((s) => !s)}
-                  className="absolute left-2 top-1/2 -translate-y-1/2 rounded-md p-1.5 text-slate-400 transition hover:bg-gray-100 hover:text-slate-600"
-                  aria-label={showPass ? 'إخفاء كلمة السر' : 'إظهار كلمة السر'}
-                >
-                  {showPass ? <EyeOff className="h-4 w-4" /> : <Eye className="h-4 w-4" />}
-                </button>
-              </div>
+            <Field label="رقم الهاتف / واتساب" icon={<Phone className="h-4 w-4" />}>
+              <input
+                value={phone}
+                onChange={(e) => { setPhone(toEnglishDigits(e.target.value)); setErr(null); }}
+                placeholder="09xxxxxxxxx"
+                dir="ltr"
+                inputMode="numeric"
+                autoComplete="tel"
+                className={loginInputCls}
+              />
             </Field>
-            {mode === 'register' && (
-              <p className="-mt-2 text-xs text-slate-400">كلمة السر: 4 أحرف أو أرقام على الأقل.</p>
+            {otpSent && (
+              <Field label="رمز التحقق" icon={<Shield className="h-4 w-4" />}>
+                <input
+                  value={otp}
+                  onChange={(e) => setOtp(toEnglishDigits(e.target.value).replace(/\D/g, '').slice(0, 6))}
+                  placeholder="000000"
+                  dir="ltr"
+                  inputMode="numeric"
+                  autoComplete="one-time-code"
+                  className={`${loginInputCls} text-center tracking-[0.35em]`}
+                />
+              </Field>
             )}
 
-            {err && (
-              <div className="rounded-lg bg-red-50 px-3 py-2 text-sm text-red-600">
-                <p>{err}</p>
-                {duplicatePhone && (
-                  <button
-                    type="button"
-                    onClick={() => {
-                      setMode('login');
-                      setPhone(phone);
-                      setPassword('');
-                      setDuplicatePhone(false);
-                      setErr(null);
-                    }}
-                    className="mt-2 font-bold text-brand underline underline-offset-2"
-                  >
-                    الانتقال إلى تسجيل الدخول
-                  </button>
-                )}
-              </div>
-            )}
+            {err && <p role="alert" className="rounded-lg border border-red-200 bg-red-50 px-3 py-2 text-sm leading-6 text-red-700">{err}</p>}
             {notice && <p className="rounded-lg bg-green-50 px-3 py-2 text-sm font-medium text-green-700">{notice}</p>}
 
             <button
@@ -449,28 +424,12 @@ function LoginPage({ onDone, onBack }: { onDone: (returning: boolean, isAdmin: b
               }
             >
               {busy ? <Loader2 className="h-5 w-5 animate-spin" /> : <ArrowLeft className="h-5 w-5" />}
-              {mode === 'login' ? 'دخول إلى حسابك' : 'إنشاء الحساب'}
+              {otpSent ? 'تأكيد الرمز والدخول' : 'إرسال رمز التحقق'}
             </button>
           </form>
 
           <p className="mt-4 text-center text-xs leading-5 text-slate-400">
-            {mode === 'login' ? (
-              <>
-                نسيت كلمة السر أو رقم الهاتف المستخدم؟{' '}
-                <a
-                  href={buildWhatsAppLink(
-                    `أحتاج إلى التحقق من حسابي في الضامن. ${phone.trim() ? `رقم الهاتف المدخل: ${phone.trim()}` : 'لا أتذكر رقم الهاتف المستخدم.'}`,
-                  )}
-                  target="_blank"
-                  rel="noopener noreferrer"
-                  className="font-bold text-green-700 underline underline-offset-2 transition hover:text-green-800"
-                >
-                  تحقق عبر واتساب
-                </a>
-              </>
-            ) : (
-              'بإنشاء الحساب توافق على شروط الضمان. بياناتك البنكية تُسجّل مرة واحدة من ملفك الشخصي.'
-            )}
+            {otpSent ? 'تحقق من بريدك الإلكتروني وأدخل الرمز خلال دقائق.' : mode === 'login' ? 'سيصلك رمز جديد إلى بريدك الإلكتروني عند كل دخول.' : 'بإنشاء الحساب توافق على شروط الضمان. رقم هاتفك محفوظ للتواصل عبر واتساب.'}
           </p>
         </div>
 
@@ -537,6 +496,7 @@ function Home({ onOpenBuyer, onLoggedOut }: { onOpenBuyer: (id: string) => void;
 
   function logout() {
     clearSession();
+    void supabase.auth.signOut();
     onLoggedOut();
   }
 
@@ -1624,9 +1584,10 @@ function GuaranteeDetailPage({ id, onBack }: { id: string; onBack: () => void })
   // Mandatory buyer registration modal, shown right after «تأكيد الدفع»
   const [showBuyerRegister, setShowBuyerRegister] = useState(false);
   const [regName, setRegName] = useState('');
+  const [regEmail, setRegEmail] = useState('');
   const [regPhone, setRegPhone] = useState('');
-  const [regPassword, setRegPassword] = useState('');
-  const [regShowPass, setRegShowPass] = useState(false);
+  const [regOtp, setRegOtp] = useState('');
+  const [regOtpSent, setRegOtpSent] = useState(false);
   const [regBank, setRegBank] = useState('');
   const [regBankAccount, setRegBankAccount] = useState('');
   const [regErr, setRegErr] = useState<string | null>(null);
@@ -1770,6 +1731,9 @@ function GuaranteeDetailPage({ id, onBack }: { id: string; onBack: () => void })
     const savedAccount = primaryBankAccount(myBankAccounts);
     setRegPhone(normalizePhone(buyerPhone));
     setRegName(profile?.display_name ?? g.buyer_name ?? '');
+    setRegEmail(profile?.email ?? '');
+    setRegOtp('');
+    setRegOtpSent(false);
     setRegBank((prev) => prev || savedAccount?.bank || '');
     setRegBankAccount((prev) => prev || buyerBankAccount.trim() || savedAccount?.account_number || '');
     setShowBuyerRegister(true);
@@ -1780,12 +1744,19 @@ function GuaranteeDetailPage({ id, onBack }: { id: string; onBack: () => void })
     setRegErr(null);
     setConfirming(true);
     try {
-      const prof = await registerBuyerAfterPayment({
+      if (!regOtpSent) {
+        await sendEmailOtp(regEmail, true);
+        setRegOtpSent(true);
+        setRegErr('تم إرسال رمز من 6 أرقام إلى بريدك الإلكتروني. أدخله لإكمال الدفع.');
+        setConfirming(false);
+        return;
+      }
+      await verifyEmailOtp(regEmail, regOtp);
+      const prof = await syncProfileAfterOtp({
+        email: regEmail,
         phone: regPhone,
         name: regName,
-        password: regPassword,
-        bank: regBank,
-        bankAccount: regBankAccount,
+        createProfile: true,
       });
       // Persist the entered bank account on the profile so the buyer never
       // has to type it again in future deals.
@@ -2615,26 +2586,30 @@ function GuaranteeDetailPage({ id, onBack }: { id: string; onBack: () => void })
                         className={inputCls}
                       />
                     </Field>
-                    <Field label="كلمة السر" icon={<Lock className="h-4 w-4" />}>
-                      <div className="relative">
-                        <input
-                          type={regShowPass ? 'text' : 'password'}
-                          value={regPassword}
-                          onChange={(e) => setRegPassword(e.target.value)}
-                          placeholder="اختر كلمة سر (4 أحرف على الأقل)"
-                          dir="ltr"
-                          className={`${inputCls} pl-10`}
-                        />
-                        <button
-                          type="button"
-                          onClick={() => setRegShowPass((s) => !s)}
-                          className="absolute left-2 top-1/2 -translate-y-1/2 rounded-md p-1.5 text-slate-400 transition hover:bg-gray-100 hover:text-slate-600"
-                          aria-label={regShowPass ? 'إخفاء كلمة السر' : 'إظهار كلمة السر'}
-                        >
-                          {regShowPass ? <EyeOff className="h-4 w-4" /> : <Eye className="h-4 w-4" />}
-                        </button>
-                      </div>
+                    <Field label="البريد الإلكتروني" icon={<MessageCircle className="h-4 w-4" />}>
+                      <input
+                        type="email"
+                        value={regEmail}
+                        onChange={(e) => setRegEmail(e.target.value)}
+                        placeholder="name@example.com"
+                        dir="ltr"
+                        autoComplete="email"
+                        className={inputCls}
+                      />
                     </Field>
+                    {regOtpSent && (
+                      <Field label="رمز التحقق" icon={<Shield className="h-4 w-4" />}>
+                        <input
+                          value={regOtp}
+                          onChange={(e) => setRegOtp(toEnglishDigits(e.target.value).replace(/\D/g, '').slice(0, 6))}
+                          placeholder="000000"
+                          dir="ltr"
+                          inputMode="numeric"
+                          autoComplete="one-time-code"
+                          className={`${inputCls} text-center tracking-[0.35em]`}
+                        />
+                      </Field>
+                    )}
                     <Field label="اسم البنك (للاسترداد)" icon={<Banknote className="h-4 w-4" />}>
                       <select
                         value={regBank}
@@ -2667,7 +2642,7 @@ function GuaranteeDetailPage({ id, onBack }: { id: string; onBack: () => void })
                       className="w-full inline-flex items-center justify-center gap-2 rounded-lg bg-green-600 px-4 py-3 text-sm font-bold text-white shadow-sm transition hover:bg-green-700 active:scale-[0.99] disabled:opacity-60"
                     >
                       {confirming ? <Loader2 className="h-5 w-5 animate-spin" /> : <CheckCircle2 className="h-5 w-5" />}
-                      تأكيد وإنشاء الحساب
+                      {regOtpSent ? 'تأكيد الرمز وإتمام الدفع' : 'إرسال رمز التحقق'}
                     </button>
                   </form>
                 </Overlay>
@@ -2988,36 +2963,17 @@ function DisputeAlert({
 
 /* ---------------- Admin page ---------------- */
 
-const ADMIN_SESSION_KEY = 'dhamin_admin_session';
-const ADMIN_PHONE = '0128613048';
-
 function AdminPage({ onBack }: { onBack: () => void }) {
-  const [authed, setAuthed] = useState<boolean>(() => {
-    try {
-      return sessionStorage.getItem(ADMIN_SESSION_KEY) === '1';
-    } catch {
-      return false;
-    }
-  });
+  const [authed, setAuthed] = useState<boolean>(() => Boolean(currentSession()));
 
   function logout() {
-    try {
-      sessionStorage.removeItem(ADMIN_SESSION_KEY);
-    } catch {
-      /* ignore */
-    }
+    clearSession();
+    void supabase.auth.signOut();
     setAuthed(false);
   }
 
   if (!authed) {
-    return <LoginPage onDone={(returning, isAdmin) => {
-      if (isAdmin) {
-        try { sessionStorage.setItem(ADMIN_SESSION_KEY, '1'); } catch { /* ignore */ }
-        setAuthed(true);
-        return;
-      }
-      onBack();
-    }} onBack={onBack} />;
+    return <LoginPage onDone={() => setAuthed(true)} onBack={onBack} />;
   }
   return <AdminDashboard onBack={onBack} onLogout={logout} />;
 }

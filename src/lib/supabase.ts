@@ -102,10 +102,9 @@ export async function fetchPaymentAccounts(): Promise<PaymentAccount[]> {
 
 export const PAYMENT_ACCOUNT = 'بنك الخرطوم — حساب رقم 1234567890';
 
-export const ADMIN_PASSWORD = '4466';
-
 export interface Profile {
   id: string;
+  email: string;
   phone: string;
   display_name: string;
   bank: string | null;
@@ -199,85 +198,66 @@ export function primaryBankAccount(accounts: BankAccount[]): BankAccount | null 
 
 const SESSION_KEY = 'dhamin_session';
 
-// Trimmed text identical on both sides of every comparison, so whitespace
-// can never cause a false "wrong password".
-function cleanInput(v: string): string {
-  return v.trim();
+function cleanEmail(email: string): string {
+  return email.trim().toLowerCase();
 }
 
-export async function signInWithPhone(phone: string, password: string): Promise<{ profile: Profile; returning: boolean }> {
-  const clean = normalizePhone(phone);
-  if (!clean) throw new Error('يرجى إدخال رقم الهاتف.');
-  const cleanPass = cleanInput(password);
-  if (!cleanPass) throw new Error('يرجى إدخال كلمة السر.');
-  const { data, error } = await supabase.rpc('auth_sign_in', { p_phone: clean, p_password: cleanPass });
-  if (error) {
-    console.error('auth_sign_in failed', error);
-    throw new Error(rpcMessage(error, 'تعذّر تسجيل الدخول. تحقق من اتصالك بالإنترنت وحاول مرة أخرى.'));
+function authErrorMessage(error: { message?: string }, fallback: string): string {
+  const message = error.message?.trim() ?? '';
+  if (message.includes('البريد') || message.includes('الحساب') || message.includes('رمز') || message.includes('الرقم')) {
+    return message;
   }
-  const rows = (data ?? []) as Profile[];
-  if (!rows[0]) throw new Error('لا يوجد حساب بهذا الرقم. أنشئ حساباً جديداً من تبويب «حساب جديد».');
-  const profile = rows[0];
-  persist(profile);
-  return { profile, returning: true };
+  return fallback;
 }
 
-export async function signUpWithPhone(phone: string, name: string, password: string): Promise<{ profile: Profile; returning: boolean }> {
-  const clean = normalizePhone(phone);
-  if (!clean) throw new Error('يرجى إدخال رقم الهاتف.');
-  const cleanName = name.replace(/\s+/g, ' ').trim();
-  if (!cleanName) throw new Error('يرجى إدخال اسمك الكامل.');
-  const cleanPass = cleanInput(password);
-  if (cleanPass.length < 4) throw new Error('اختر كلمة سر من 4 أحرف على الأقل لحماية حسابك.');
-  const { data, error } = await supabase.rpc('auth_sign_up', {
-    p_phone: clean,
-    p_display_name: cleanName,
-    p_password: cleanPass,
+export async function sendEmailOtp(email: string, shouldCreateUser: boolean): Promise<void> {
+  const clean = cleanEmail(email);
+  if (!clean || !/^\S+@\S+\.\S+$/.test(clean)) {
+    throw new Error('أدخل بريداً إلكترونياً صحيحاً.');
+  }
+  const { error } = await supabase.auth.signInWithOtp({
+    email: clean,
+    options: { shouldCreateUser },
   });
   if (error) {
-    console.error('auth_sign_up failed', error);
-    throw new Error(rpcMessage(error, 'تعذّر إنشاء الحساب. حاول مرة أخرى، وإذا استمرت المشكلة تواصل مع الدعم.'));
+    console.error('email OTP request failed', error);
+    throw new Error(authErrorMessage(error, 'تعذّر إرسال رمز التحقق. حاول مرة أخرى.'));
   }
-  const rows = (data ?? []) as Profile[];
-  if (!rows[0]) throw new Error('تعذّر إنشاء الحساب. حاول مرة أخرى، وإذا استمرت المشكلة تواصل مع الدعم.');
-  const profile = rows[0];
-  persist(profile);
-  return { profile, returning: false };
 }
 
-// Register a buyer right after they confirm payment, with all fields
-// mandatory (name, phone, password, bank). Logs the buyer in immediately by
-// persisting the session so they land in the deal tracker.
-export async function registerBuyerAfterPayment(input: {
+export async function verifyEmailOtp(email: string, token: string): Promise<void> {
+  const clean = cleanEmail(email);
+  const cleanToken = token.trim();
+  if (!/^\d{6}$/.test(cleanToken)) throw new Error('أدخل رمز التحقق المكوّن من 6 أرقام.');
+  const { data, error } = await supabase.auth.verifyOtp({ email: clean, token: cleanToken, type: 'email' });
+  if (error) {
+    console.error('email OTP verification failed', error);
+    throw new Error(authErrorMessage(error, 'رمز التحقق غير صحيح أو انتهت صلاحيته.'));
+  }
+  if (!data.user) throw new Error('تعذّر تأكيد الحساب. أعد إرسال الرمز وحاول مرة أخرى.');
+}
+
+export async function syncProfileAfterOtp(input: {
+  email: string;
   phone: string;
   name: string;
-  password: string;
-  bank: string;
-  bankAccount: string;
+  createProfile: boolean;
 }): Promise<Profile> {
-  const clean = normalizePhone(input.phone);
+  const cleanEmailValue = cleanEmail(input.email);
+  const cleanPhone = normalizePhone(input.phone);
   const cleanName = input.name.replace(/\s+/g, ' ').trim();
-  const cleanPass = cleanInput(input.password);
-  if (!clean) throw new Error('يرجى إدخال رقم الهاتف.');
-  if (!cleanName) throw new Error('يرجى إدخال الاسم الكامل.');
-  if (cleanPass.length < 4) throw new Error('اختر كلمة سر من 4 أحرف على الأقل.');
-  if (!input.bank) throw new Error('يرجى اختيار اسم البنك.');
-  if (!/^[0-9]+$/.test(input.bankAccount.trim())) {
-    throw new Error('أدخل رقم الحساب البنكي بالأرقام الإنجليزية (0-9) فقط.');
-  }
-  const { data, error } = await supabase.rpc('auth_register_buyer', {
-    p_phone: clean,
+  const { data, error } = await supabase.rpc('auth_sync_profile', {
+    p_email: cleanEmailValue,
+    p_phone: cleanPhone,
     p_display_name: cleanName,
-    p_password: cleanPass,
-    p_bank: input.bank,
-    p_bank_account: input.bankAccount.trim(),
+    p_create_profile: input.createProfile,
   });
   if (error) {
-    console.error('auth_register_buyer failed', error);
-    throw new Error(rpcMessage(error, 'تعذّر إنشاء الحساب. حاول مرة أخرى، وإذا استمرت المشكلة تواصل مع الدعم.'));
+    console.error('auth_sync_profile failed', error);
+    throw new Error(authErrorMessage(error, 'تعذّر حفظ بيانات الحساب. حاول مرة أخرى.'));
   }
   const rows = (data ?? []) as Profile[];
-  if (!rows[0]) throw new Error('تعذّر إنشاء الحساب. حاول مرة أخرى، وإذا استمرت المشكلة تواصل مع الدعم.');
+  if (!rows[0]) throw new Error('تعذّر حفظ بيانات الحساب. حاول مرة أخرى.');
   const profile = rows[0];
   persist(profile);
   return profile;
