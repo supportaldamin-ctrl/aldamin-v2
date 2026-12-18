@@ -280,6 +280,44 @@ function FintechGridBackdrop() {
   );
 }
 
+// Password input with its own show/hide toggle; each instance keeps its
+// visibility state independently.
+function PasswordInput({
+  value,
+  onChange,
+  placeholder,
+  autoComplete,
+}: {
+  value: string;
+  onChange: (v: string) => void;
+  placeholder: string;
+  autoComplete: string;
+}) {
+  const [visible, setVisible] = useState(false);
+  return (
+    <div className="relative">
+      <input
+        type={visible ? 'text' : 'password'}
+        value={value}
+        onChange={(e) => onChange(e.target.value)}
+        placeholder={placeholder}
+        dir="ltr"
+        autoComplete={autoComplete}
+        className={`${loginInputCls} pl-11`}
+      />
+      <button
+        type="button"
+        onClick={() => setVisible((v) => !v)}
+        aria-label={visible ? 'إخفاء كلمة المرور' : 'إظهار كلمة المرور'}
+        aria-pressed={visible}
+        className="absolute left-2 top-1/2 flex h-7 w-7 -translate-y-1/2 items-center justify-center rounded-md text-slate-400 transition hover:bg-gray-100 hover:text-slate-600 focus:outline-none focus-visible:ring-2 focus-visible:ring-[#2563EB]/40"
+      >
+        {visible ? <EyeOff className="h-4.5 w-4.5" /> : <Eye className="h-4.5 w-4.5" />}
+      </button>
+    </div>
+  );
+}
+
 function LoginPage({ onDone, onBack }: { onDone: (returning: boolean) => void; onBack: () => void }) {
   const [mode, setMode] = useState<'login' | 'register' | 'forgot'>('login');
   const [identifier, setIdentifier] = useState('');
@@ -416,17 +454,17 @@ function LoginPage({ onDone, onBack }: { onDone: (returning: boolean) => void; o
             )}
             {mode !== 'forgot' || verificationSent ? (
               <Field label={mode === 'forgot' ? 'كلمة السر الجديدة' : 'كلمة السر'} icon={<Lock className="h-4 w-4" />}>
-                <input type="password" value={password} onChange={(e) => setPassword(e.target.value)} placeholder="6 أحرف أو أرقام على الأقل" dir="ltr" autoComplete={mode === 'login' ? 'current-password' : 'new-password'} className={loginInputCls} />
+                <PasswordInput value={password} onChange={setPassword} placeholder="6 أحرف أو أرقام على الأقل" autoComplete={mode === 'login' ? 'current-password' : 'new-password'} />
               </Field>
             ) : null}
             {mode === 'register' && (
               <Field label="تأكيد كلمة السر" icon={<Lock className="h-4 w-4" />}>
-                <input type="password" value={confirmPassword} onChange={(e) => setConfirmPassword(e.target.value)} placeholder="أعد كتابة كلمة السر" dir="ltr" autoComplete="new-password" className={loginInputCls} />
+                <PasswordInput value={confirmPassword} onChange={setConfirmPassword} placeholder="أعد كتابة كلمة السر" autoComplete="new-password" />
               </Field>
             )}
             {mode === 'forgot' && verificationSent && (
               <Field label="تأكيد كلمة السر الجديدة" icon={<Lock className="h-4 w-4" />}>
-                <input type="password" value={confirmPassword} onChange={(e) => setConfirmPassword(e.target.value)} placeholder="أعد كتابة كلمة السر الجديدة" dir="ltr" autoComplete="new-password" className={loginInputCls} />
+                <PasswordInput value={confirmPassword} onChange={setConfirmPassword} placeholder="أعد كتابة كلمة السر الجديدة" autoComplete="new-password" />
               </Field>
             )}
             {((mode === 'register' || mode === 'forgot') && verificationSent) && (
