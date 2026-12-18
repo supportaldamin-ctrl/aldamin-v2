@@ -295,7 +295,11 @@ export async function verifyEmailOtp(email: string, token: string): Promise<void
   const clean = validEmail(email);
   const cleanToken = token.trim();
   if (!/^\d{6}$/.test(cleanToken)) throw new Error('أدخل رمز التحقق المكوّن من 6 أرقام.');
-  const { data, error } = await supabase.auth.verifyOtp({ email: clean, token: cleanToken, type: 'email' });
+  // Activation codes from sign-up confirmations verify as "signup"; codes
+  // from a sign-in OTP email verify as "email". Try both so either email
+  // the user received works.
+  const { data, error } = await supabase.auth.verifyOtp({ email: clean, token: cleanToken, type: 'signup' })
+    .then((r) => (r.error ? supabase.auth.verifyOtp({ email: clean, token: cleanToken, type: 'email' }) : r));
   if (error) {
     console.error('email OTP verification failed', error);
     throw new Error(authErrorMessage(error, 'رمز التحقق غير صحيح أو انتهت صلاحيته.'));
