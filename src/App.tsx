@@ -443,7 +443,7 @@ function LoginPage({ onDone, onBack }: { onDone: (returning: boolean) => void; o
                   onChange={(e) => setRememberMe(e.target.checked)}
                   className="h-4 w-4 cursor-pointer accent-[#2563EB]"
                 />
-                تذكرني وأبقني مسجلاً للدخول
+                تذكرني
               </label>
             )}
 
