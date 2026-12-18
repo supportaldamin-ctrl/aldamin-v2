@@ -57,6 +57,8 @@ import {
   sendEmailOtp,
   verifyEmailOtp,
   syncProfileAfterOtp,
+  syncProfileForTesting,
+  ENABLE_AUTH_VERIFICATION,
   signInWithPassword,
   signUpWithPassword,
   sendPasswordResetOtp,
@@ -368,7 +370,7 @@ function LoginPage({ onDone, onBack }: { onDone: (returning: boolean) => void; o
   const [err, setErr] = useState<string | null>(null);
   const [notice, setNotice] = useState<string | null>(null);
 
-  const signupReady = Boolean(name.trim() && email.trim() && phone.trim() && password && confirmPassword);
+  const signupReady = Boolean(name.trim() && email.trim() && password && confirmPassword);
   const resetReady = Boolean(email.trim());
 
   function switchMode(nextMode: 'login' | 'register' | 'forgot') {
@@ -386,7 +388,7 @@ function LoginPage({ onDone, onBack }: { onDone: (returning: boolean) => void; o
     setBusy(true);
     try {
       if (mode === 'login') {
-        if (!identifier.trim()) throw new Error('أدخل بريدك الإلكتروني أو رقم هاتفك.');
+        if (!identifier.trim()) throw new Error('أدخل بريدك الإلكتروني.');
         if (!password) throw new Error('أدخل كلمة السر.');
         const result = await signInWithPassword(identifier, password, rememberMe);
         onDone(result.returning);
@@ -394,11 +396,16 @@ function LoginPage({ onDone, onBack }: { onDone: (returning: boolean) => void; o
       }
 
       if (mode === 'register') {
-        if (!signupReady) throw new Error('أكمل الاسم والبريد ورقم الهاتف وكلمتي السر أولاً.');
+        if (!signupReady) throw new Error('أكمل الاسم والبريد وكلمتي السر أولاً.');
         if (password.length < 6) throw new Error('اختر كلمة سر من 6 أحرف أو أرقام على الأقل.');
         if (password !== confirmPassword) throw new Error('كلمتا السر غير متطابقتين.');
         if (!verificationSent) {
           await signUpWithPassword({ email, password, phone, name });
+          if (!ENABLE_AUTH_VERIFICATION) {
+            await syncProfileForTesting({ email, phone, name });
+            onDone(false);
+            return;
+          }
           setVerificationSent(true);
           setNotice('أرسلنا رمز تفعيل من 6 أرقام إلى بريدك الإلكتروني.');
           return;
@@ -439,7 +446,9 @@ function LoginPage({ onDone, onBack }: { onDone: (returning: boolean) => void; o
   const submitLabel = mode === 'login'
     ? 'دخول إلى حسابك'
     : mode === 'register'
-      ? verificationSent ? 'تأكيد البريد وإنشاء الحساب' : 'إرسال رمز التفعيل'
+      ? ENABLE_AUTH_VERIFICATION
+        ? verificationSent ? 'تأكيد البريد وإنشاء الحساب' : 'إرسال رمز التفعيل'
+        : 'إنشاء الحساب'
       : verificationSent ? 'تحديث كلمة السر' : 'إرسال رمز الاستعادة';
   const canSubmit = mode === 'login'
     ? Boolean(identifier.trim() && password)
@@ -474,8 +483,8 @@ function LoginPage({ onDone, onBack }: { onDone: (returning: boolean) => void; o
               </Field>
             )}
             {mode === 'login' ? (
-              <Field label="البريد الإلكتروني أو رقم الهاتف" icon={<User className="h-4 w-4" />}>
-                <input value={identifier} onChange={(e) => { setIdentifier(toEnglishDigits(e.target.value)); setErr(null); }} placeholder="name@example.com أو 09xxxxxxxxx" autoComplete="username" autoFocus className={loginInputCls} />
+              <Field label="البريد الإلكتروني" icon={<User className="h-4 w-4" />}>
+                <input type="email" value={identifier} onChange={(e) => { setIdentifier(e.target.value); setErr(null); }} placeholder="name@example.com" dir="ltr" autoComplete="username" autoFocus className={loginInputCls} />
               </Field>
             ) : (
               <Field label="البريد الإلكتروني" icon={<MessageCircle className="h-4 w-4" />}>
@@ -483,7 +492,7 @@ function LoginPage({ onDone, onBack }: { onDone: (returning: boolean) => void; o
               </Field>
             )}
             {mode === 'register' && (
-              <Field label="رقم الهاتف" icon={<Phone className="h-4 w-4" />}>
+              <Field label="رقم الهاتف (اختياري)" icon={<Phone className="h-4 w-4" />}>
                 <input value={phone} onChange={(e) => { setPhone(toEnglishDigits(e.target.value)); setErr(null); }} placeholder="09xxxxxxxxx" dir="ltr" inputMode="numeric" autoComplete="tel" className={loginInputCls} />
               </Field>
             )}
@@ -534,7 +543,11 @@ function LoginPage({ onDone, onBack }: { onDone: (returning: boolean) => void; o
           )}
           {mode !== 'login' && (
             <p className="mt-4 text-center text-xs leading-5 text-slate-400">
-              {mode === 'forgot' ? 'سيتم تسجيل الخروج بعد تحديث كلمة السر.' : 'سيصلك رمز تفعيل من 6 أرقام إلى بريدك الإلكتروني بعد إكمال البيانات.'}
+              {mode === 'forgot'
+                ? 'سيتم تسجيل الخروج بعد تحديث كلمة السر.'
+                : ENABLE_AUTH_VERIFICATION
+                  ? 'سيصلك رمز تفعيل من 6 أرقام إلى بريدك الإلكتروني بعد إكمال البيانات.'
+                  : 'سيتم إنشاء الحساب مباشرة بعد إكمال البيانات.'}
             </p>
           )}
         </div>
@@ -1437,7 +1450,7 @@ function ProfileModal({
           <input value={name} onChange={(e) => setName(e.target.value)} placeholder="اسمك" className={inputCls} />
         </Field>
         <Field label="رقم هاتفك" icon={<Phone className="h-4 w-4" />}>
-          <input value={initial.phone} disabled dir="ltr" className={`${inputCls} bg-slate-100 text-slate-500`} />
+          <input value={initial.phone ?? ''} disabled dir="ltr" className={`${inputCls} bg-slate-100 text-slate-500`} />
         </Field>
       </form>
 
@@ -1850,18 +1863,19 @@ function GuaranteeDetailPage({ id, onBack }: { id: string; onBack: () => void })
         if (regPassword.length < 6) throw new Error('اختر كلمة سر من 6 أحرف أو أرقام على الأقل.');
         if (regPassword !== regConfirmPassword) throw new Error('كلمتا السر غير متطابقتين.');
         await signUpWithPassword({ email: regEmail, password: regPassword, phone: regPhone, name: regName });
-        setRegOtpSent(true);
-        setRegErr('تم إرسال رمز تفعيل من 6 أرقام إلى بريدك الإلكتروني. أدخله لإكمال الدفع.');
-        setConfirming(false);
-        return;
+        if (ENABLE_AUTH_VERIFICATION) {
+          setRegOtpSent(true);
+          setRegErr('تم إرسال رمز تفعيل من 6 أرقام إلى بريدك الإلكتروني. أدخله لإكمال الدفع.');
+          setConfirming(false);
+          return;
+        }
       }
-      await verifyEmailOtp(regEmail, regOtp);
-      const prof = await syncProfileAfterOtp({
-        email: regEmail,
-        phone: regPhone,
-        name: regName,
-        createProfile: true,
-      });
+      const prof = ENABLE_AUTH_VERIFICATION
+        ? await (async () => {
+            await verifyEmailOtp(regEmail, regOtp);
+            return syncProfileAfterOtp({ email: regEmail, phone: regPhone, name: regName, createProfile: true });
+          })()
+        : await syncProfileForTesting({ email: regEmail, phone: regPhone, name: regName });
       // Persist the entered bank account on the profile so the buyer never
       // has to type it again in future deals.
       if (!myBankAccounts.some((a) => a.account_number === regBankAccount.trim())) {
@@ -2768,7 +2782,7 @@ function GuaranteeDetailPage({ id, onBack }: { id: string; onBack: () => void })
                       className="w-full inline-flex items-center justify-center gap-2 rounded-lg bg-green-600 px-4 py-3 text-sm font-bold text-white shadow-sm transition hover:bg-green-700 active:scale-[0.99] disabled:opacity-60"
                     >
                       {confirming ? <Loader2 className="h-5 w-5 animate-spin" /> : <CheckCircle2 className="h-5 w-5" />}
-                      {regOtpSent ? 'تأكيد الرمز وإتمام الدفع' : 'إرسال رمز التحقق'}
+                      {regOtpSent ? 'تأكيد الرمز وإتمام الدفع' : ENABLE_AUTH_VERIFICATION ? 'إرسال رمز التحقق' : 'إتمام التسجيل والدفع'}
                     </button>
                   </form>
                 </Overlay>

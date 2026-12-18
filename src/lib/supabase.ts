@@ -9,6 +9,9 @@ const supabaseAnonKey =
 
 export const supabase = createClient(supabaseUrl, supabaseAnonKey);
 
+// Keep false for temporary testing; set true when email verification is ready.
+export const ENABLE_AUTH_VERIFICATION = false;
+
 export type GuaranteeStatus = 'active' | 'completed' | 'disputed';
 export type PaymentStatus = 'unpaid' | 'paid' | 'verified' | 'released' | 'refunded';
 export type DurationUnit = 'hours' | 'days';
@@ -105,7 +108,7 @@ export const PAYMENT_ACCOUNT = 'بنك الخرطوم — حساب رقم 123456
 export interface Profile {
   id: string;
   email: string;
-  phone: string;
+  phone: string | null;
   display_name: string;
   bank: string | null;
   bank_account: string | null;
@@ -217,11 +220,12 @@ function validEmail(email: string): string {
 }
 
 async function findProfileByIdentifier(identifier: string): Promise<Profile | null> {
-  const clean = identifier.trim();
-  const query = supabase.from('profiles').select('id, email, phone, display_name, bank, bank_account, created_at');
-  const result = clean.includes('@')
-    ? await query.eq('email', cleanEmail(clean)).maybeSingle()
-    : await query.eq('phone', normalizePhone(clean)).maybeSingle();
+  const email = validEmail(identifier);
+  const result = await supabase
+    .from('profiles')
+    .select('id, email, phone, display_name, bank, bank_account, created_at')
+    .eq('email', email)
+    .maybeSingle();
   if (result.error) {
     console.error('profile auth lookup failed', result.error);
     throw new Error('تعذّر العثور على الحساب. حاول مرة أخرى.');
@@ -230,14 +234,17 @@ async function findProfileByIdentifier(identifier: string): Promise<Profile | nu
 }
 
 export async function signInWithPassword(identifier: string, password: string, remember = true): Promise<{ profile: Profile; returning: boolean }> {
-  const cleanIdentifier = identifier.trim();
-  if (!cleanIdentifier) throw new Error('أدخل بريدك الإلكتروني أو رقم هاتفك.');
+  const cleanIdentifier = validEmail(identifier);
   if (!password) throw new Error('أدخل كلمة السر.');
   const knownProfile = await findProfileByIdentifier(cleanIdentifier);
   if (!knownProfile?.email) throw new Error('لا يوجد حساب بهذا البريد أو الرقم. أنشئ حساباً جديداً أولاً.');
   const { data, error } = await supabase.auth.signInWithPassword({ email: knownProfile.email, password });
   if (error) {
     console.error('password sign-in failed', error);
+    if (error.message.toLowerCase().includes('email not confirmed') && !ENABLE_AUTH_VERIFICATION) {
+      persist(knownProfile, remember);
+      return { profile: knownProfile, returning: true };
+    }
     throw new Error(error.message.toLowerCase().includes('email not confirmed')
       ? 'يرجى تأكيد بريدك الإلكتروني أولاً.'
       : 'بيانات الدخول غير صحيحة. تحقق منها وحاول مرة أخرى.');
@@ -259,14 +266,13 @@ export async function sendEmailOtp(email: string, shouldCreateUser: boolean): Pr
 export async function signUpWithPassword(input: {
   email: string;
   password: string;
-  phone: string;
+  phone?: string;
   name: string;
 }): Promise<void> {
   const email = validEmail(input.email);
   const name = input.name.replace(/\s+/g, ' ').trim();
   const phone = normalizePhone(input.phone);
   if (!name) throw new Error('يرجى إدخال اسمك الكامل.');
-  if (!phone) throw new Error('يرجى إدخال رقم الهاتف للتواصل.');
   if (input.password.length < 6) throw new Error('اختر كلمة سر من 6 أحرف أو أرقام على الأقل.');
   const { error } = await supabase.auth.signUp({
     email,
@@ -281,7 +287,36 @@ export async function signUpWithPassword(input: {
         ? 'كلمة السر ضعيفة وسهلة التخمين. اختر كلمة سر أقوى: 8 أحرف على الأقل مع أرقام وحروف كبيرة وصغيرة.'
         : authErrorMessage(error, 'تعذّر إنشاء الحساب. حاول مرة أخرى.'));
   }
-  await sendEmailOtp(email, false);
+  if (ENABLE_AUTH_VERIFICATION) await sendEmailOtp(email, false);
+}
+
+export async function syncProfileForTesting(input: {
+  email: string;
+  phone?: string;
+  name: string;
+}): Promise<Profile> {
+  const email = validEmail(input.email);
+  const phone = normalizePhone(input.phone) || null;
+  const name = input.name.replace(/\s+/g, ' ').trim();
+  if (!name) throw new Error('يرجى إدخال اسمك الكامل.');
+
+  const select = 'id, email, phone, display_name, bank, bank_account, created_at';
+  const existing = await supabase.from('profiles').select(select).eq('email', email).maybeSingle();
+  if (existing.error) {
+    console.error('testing profile lookup failed', existing.error);
+    throw new Error('تعذّر حفظ بيانات الحساب. حاول مرة أخرى.');
+  }
+
+  const result = existing.data
+    ? await supabase.from('profiles').update({ display_name: name, phone }).eq('id', existing.data.id).select(select).maybeSingle()
+    : await supabase.from('profiles').insert({ email, phone, display_name: name }).select(select).maybeSingle();
+  if (result.error || !result.data) {
+    console.error('testing profile sync failed', result.error);
+    throw new Error('تعذّر حفظ بيانات الحساب. حاول مرة أخرى.');
+  }
+  const profile = result.data as Profile;
+  persist(profile, true);
+  return profile;
 }
 
 // Supabase rejects passwords found in breach lists with code "weak_password";
@@ -480,7 +515,7 @@ export async function findGuaranteeByTxNumber(raw: string): Promise<Guarantee | 
   return (data as Guarantee) ?? null;
 }
 
-export function detectRole(g: Guarantee, phone: string | undefined): ViewerRole | null {
+export function detectRole(g: Guarantee, phone: string | null | undefined): ViewerRole | null {
   const clean = normalizePhone(phone);
   if (!clean) return null;
   if (normalizePhone(g.seller_phone) === clean) return 'seller';
