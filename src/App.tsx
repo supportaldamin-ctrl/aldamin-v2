@@ -1250,7 +1250,7 @@ function GuaranteeForm({
           <textarea value={notes} onChange={(e) => setNotes(e.target.value)} rows={3} placeholder="تفاصيل البضاعة أو الشروط..." className={`${inputCls} resize-none`} />
         </Field>
 
-        {err && <p className="rounded-lg bg-gray-100 px-3 py-2 text-sm text-red-600">{err}</p>}
+        {err && <p dir="rtl" role="alert" className="rounded-lg border border-red-200 bg-red-50 px-3 py-2 text-right text-sm leading-6 text-red-700">{err}</p>}
 
         <div className="flex gap-3 pt-2">
           <button type="button" onClick={onClose} className="flex-1 rounded-lg border border-slate-200 bg-white px-4 py-2.5 text-sm font-medium text-slate-700 transition hover:bg-slate-50">
