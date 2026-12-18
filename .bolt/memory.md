@@ -13,8 +13,10 @@
 
 - Errors: clear Arabic messages with the real cause, not generic placeholders; full details (code/message) to console only. Shared error styling across forms: light red background, clear border, proper RTL/Arabic alignment, screen-reader support.
 - Auth flow (replaced the old unified OTP-only screen) has three separate modes: Sign In (email or phone + password, never display name alone), Sign Up (full name, email, phone for contact — no "واتساب" text in fields — password + confirm, then one-time Email OTP to activate), and Forgot Password (Email OTP → verify → set new password).
+- Password fields use an independent Eye/EyeOff visibility toggle per field (Password and Confirm Password toggle separately, never linked), implemented as a shared input component used across sign-in, sign-up, and reset flows.
+- Toggle buttons: `type="button"` (never submits form), keyboard accessible, Arabic aria-labels ("إظهار كلمة المرور" when hidden, "إخفاء كلمة المرور" when visible).
 - "Send verification code" button stays visible but disabled until required fields are filled; OTP input appears only after sending.
-- Sign In form now includes a "تذكرني" checkbox below the password field, checked by default; other flows (signup, reset, admin) keep persistent sessions automatically.
+- Sign In form includes a "تذكرني" checkbox below the password field, checked by default; other flows (signup, reset, admin) keep persistent sessions automatically.
 - Post-payment buyer registration unified with the normal signup flow.
 - Routes (`/home`, deals, admin) and RTL Arabic UI kept intact.
 
