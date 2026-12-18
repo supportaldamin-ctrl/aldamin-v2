@@ -1,0 +1,2 @@
+ALTER TABLE guarantees
+  ADD COLUMN IF NOT EXISTS payment_ref TEXT;
