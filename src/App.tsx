@@ -443,11 +443,13 @@ function LoginPage({ onDone, onBack }: { onDone: (returning: boolean) => void; o
           </form>
 
           {mode === 'login' && (
-            <button type="button" onClick={() => switchMode('forgot')} className="mt-4 w-full text-center text-xs font-bold text-brand underline underline-offset-2">نسيت كلمة السر؟ استعدها عبر البريد</button>
+            <button type="button" onClick={() => switchMode('forgot')} className="mt-4 w-full text-center text-xs font-bold text-brand underline underline-offset-2">نسيت كلمة السر؟</button>
           )}
-          <p className="mt-4 text-center text-xs leading-5 text-slate-400">
-            {mode === 'forgot' ? 'سيتم تسجيل الخروج بعد تحديث كلمة السر.' : mode === 'register' ? 'سيصلك رمز تفعيل من 6 أرقام إلى بريدك الإلكتروني بعد إكمال البيانات.' : 'يمكنك الدخول باستخدام بريدك الإلكتروني أو رقم الهاتف المسجل.'}
-          </p>
+          {mode !== 'login' && (
+            <p className="mt-4 text-center text-xs leading-5 text-slate-400">
+              {mode === 'forgot' ? 'سيتم تسجيل الخروج بعد تحديث كلمة السر.' : 'سيصلك رمز تفعيل من 6 أرقام إلى بريدك الإلكتروني بعد إكمال البيانات.'}
+            </p>
+          )}
         </div>
 
         <button onClick={onBack} className="relative mx-auto mt-6 inline-flex items-center gap-1.5 text-sm font-medium text-slate-500 transition hover:text-slate-700"><ArrowRight className="h-4 w-4" />رجوع</button>
