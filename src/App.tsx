@@ -505,7 +505,7 @@ function LoginPage({ onDone, onBack }: { onDone: (returning: boolean) => void; o
             )}
             {((mode === 'register' || mode === 'forgot') && verificationSent) && (
               <Field label="رمز التحقق" icon={<Shield className="h-4 w-4" />}>
-                <input value={otp} onChange={(e) => setOtp(toEnglishDigits(e.target.value).replace(/\D/g, '').slice(0, 6))} placeholder="000000" dir="ltr" inputMode="numeric" autoComplete="one-time-code" className={`${loginInputCls} text-center tracking-[0.35em]`} />
+                <input value={otp} onChange={(e) => setOtp(toEnglishDigits(e.target.value).replace(/\D/g, '').slice(0, 6))} placeholder="000000" dir="ltr" inputMode="numeric" autoComplete="one-time-code" className="h-14 w-full rounded-xl border-2 border-slate-200 bg-white px-4 text-center text-2xl font-semibold tracking-[0.5em] text-slate-900 shadow-sm outline-none transition placeholder:text-slate-300 focus:border-[#2563EB] focus:ring-4 focus:ring-[#2563EB]/10" />
               </Field>
             )}
 
