@@ -318,6 +318,41 @@ function PasswordInput({
   );
 }
 
+// Score a password for the live strength meter: length plus character variety.
+// A password failing the 8-char mark can never reach "strong".
+function passwordStrength(password: string): { score: number; label: string; color: string } {
+  if (!password) return { score: 0, label: '', color: '' };
+  const checks = [
+    password.length >= 8,
+    /[a-z]/.test(password) && /[A-Z]/.test(password),
+    /\d/.test(password),
+    /[^A-Za-z0-9]/.test(password),
+  ];
+  const passed = checks.filter(Boolean).length;
+  if (password.length < 8 || passed <= 1) return { score: 1, label: 'ضعيفة جداً', color: 'bg-red-500' };
+  if (passed === 2) return { score: 2, label: 'ضعيفة', color: 'bg-red-400' };
+  if (passed === 3) return { score: 3, label: 'متوسطة', color: 'bg-amber-500' };
+  return { score: 4, label: 'قوية', color: 'bg-green-600' };
+}
+
+function PasswordStrengthMeter({ password }: { password: string }) {
+  const strength = passwordStrength(password);
+  if (!password) return null;
+  return (
+    <div className="mt-2" aria-live="polite">
+      <div className="flex gap-1" role="meter" aria-valuemin={0} aria-valuemax={4} aria-valuenow={strength.score} aria-label="قوة كلمة السر">
+        {[1, 2, 3, 4].map((step) => (
+          <span key={step} className={`h-1.5 flex-1 rounded-full transition-colors ${step <= strength.score ? strength.color : 'bg-gray-200'}`} />
+        ))}
+      </div>
+      <p className="mt-1 text-[11px] font-medium text-slate-500">
+        قوة كلمة السر: <span className={strength.score >= 3 ? 'text-green-700' : 'text-red-600'}>{strength.label}</span>
+        {strength.score < 4 && <span className="text-slate-400"> — للحماية القصوى استخدم 8 أحرف على الأقل مع أرقام وحروف كبيرة وصغيرة ورمز.</span>}
+      </p>
+    </div>
+  );
+}
+
 function LoginPage({ onDone, onBack }: { onDone: (returning: boolean) => void; onBack: () => void }) {
   const [mode, setMode] = useState<'login' | 'register' | 'forgot'>('login');
   const [identifier, setIdentifier] = useState('');
@@ -455,6 +490,7 @@ function LoginPage({ onDone, onBack }: { onDone: (returning: boolean) => void; o
             {mode !== 'forgot' || verificationSent ? (
               <Field label={mode === 'forgot' ? 'كلمة السر الجديدة' : 'كلمة السر'} icon={<Lock className="h-4 w-4" />}>
                 <PasswordInput value={password} onChange={setPassword} placeholder="6 أحرف أو أرقام على الأقل" autoComplete={mode === 'login' ? 'current-password' : 'new-password'} />
+                {mode === 'register' && <PasswordStrengthMeter password={password} />}
               </Field>
             ) : null}
             {mode === 'register' && (
