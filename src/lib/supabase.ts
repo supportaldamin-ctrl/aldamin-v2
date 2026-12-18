@@ -234,13 +234,20 @@ async function findProfileByIdentifier(identifier: string): Promise<Profile | nu
 }
 
 export async function signInWithPassword(identifier: string, password: string, remember = true): Promise<{ profile: Profile; returning: boolean }> {
-  const cleanIdentifier = validEmail(identifier);
+  const email = validEmail(identifier);
   if (!password) throw new Error('أدخل كلمة السر.');
-  const knownProfile = await findProfileByIdentifier(cleanIdentifier);
-  if (!knownProfile?.email) throw new Error('لا يوجد حساب بهذا البريد أو الرقم. أنشئ حساباً جديداً أولاً.');
-  const { data, error } = await supabase.auth.signInWithPassword({ email: knownProfile.email, password });
+  let knownProfile: Profile | null = null;
+  try {
+    knownProfile = await findProfileByIdentifier(email);
+  } catch (lookupError) {
+    console.error('profile auth lookup failed', lookupError);
+  }
+  // The password check against Supabase Auth is authoritative; a missing
+  // profile row (e.g. from a failed sign-up save) is repaired after login.
+  const { data, error } = await supabase.auth.signInWithPassword({ email, password });
   if (error) {
     console.error('password sign-in failed', error);
+    if (!knownProfile) throw new Error('لا يوجد حساب بهذا البريد. أنشئ حساباً جديداً أولاً.');
     if (error.message.toLowerCase().includes('email not confirmed') && !ENABLE_AUTH_VERIFICATION) {
       persist(knownProfile, remember);
       return { profile: knownProfile, returning: true };
@@ -250,8 +257,17 @@ export async function signInWithPassword(identifier: string, password: string, r
       : 'بيانات الدخول غير صحيحة. تحقق منها وحاول مرة أخرى.');
   }
   if (!data.user) throw new Error('تعذّر تسجيل الدخول. حاول مرة أخرى.');
-  persist(knownProfile, remember);
-  return { profile: knownProfile, returning: true };
+  let profile = knownProfile;
+  if (!profile) {
+    const meta = (data.user.user_metadata ?? {}) as { display_name?: unknown; phone?: unknown };
+    const name = typeof meta.display_name === 'string' && meta.display_name.trim() ? meta.display_name : 'مستخدم جديد';
+    const phone = typeof meta.phone === 'string' ? meta.phone : '';
+    profile = ENABLE_AUTH_VERIFICATION
+      ? await syncProfileAfterOtp({ email, phone, name, createProfile: true })
+      : await syncProfileForTesting({ email, phone, name });
+  }
+  persist(profile, remember);
+  return { profile, returning: true };
 }
 
 export async function sendEmailOtp(email: string, shouldCreateUser: boolean): Promise<void> {
