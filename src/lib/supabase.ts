@@ -1,7 +1,11 @@
 import { createClient } from '@supabase/supabase-js';
 
-const supabaseUrl = import.meta.env.VITE_SUPABASE_URL;
-const supabaseAnonKey = import.meta.env.VITE_SUPABASE_ANON_KEY;
+// Fallbacks keep the preview alive when Vite starts before .env is picked up;
+// these are the public URL and anon key, safe to ship to the browser.
+const supabaseUrl = import.meta.env.VITE_SUPABASE_URL ?? 'https://uixdgdchxckarvftplcc.supabase.co';
+const supabaseAnonKey =
+  import.meta.env.VITE_SUPABASE_ANON_KEY ??
+  'eyJhbGciOiJIUzI1NiIsInR5cCI6IkpXVCJ9.eyJpc3MiOiJzdXBhYmFzZSIsInJlZiI6InVpeGRnZGNoeGNrYXJ2ZnRwbGNjIiwicm9sZSI6ImFub24iLCJpYXQiOjE3OTc1ODg2NTcsImV4cCI6MjExMzE2NDY1N30.gS0CyMPKxZmIzgD_YTkLXBHSznOfQ4VOa_jIYe6WfC8';
 
 export const supabase = createClient(supabaseUrl, supabaseAnonKey);
 
