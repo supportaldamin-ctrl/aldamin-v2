@@ -57,6 +57,10 @@ import {
   sendEmailOtp,
   verifyEmailOtp,
   syncProfileAfterOtp,
+  signInWithPassword,
+  signUpWithPassword,
+  sendPasswordResetOtp,
+  verifyPasswordResetOtp,
   updateProfileDetails,
   findGuaranteeByTxNumber,
   toEnglishDigits,
@@ -277,18 +281,25 @@ function FintechGridBackdrop() {
 }
 
 function LoginPage({ onDone, onBack }: { onDone: (returning: boolean) => void; onBack: () => void }) {
-  const [mode, setMode] = useState<'login' | 'register'>('login');
+  const [mode, setMode] = useState<'login' | 'register' | 'forgot'>('login');
+  const [identifier, setIdentifier] = useState('');
   const [email, setEmail] = useState('');
   const [phone, setPhone] = useState('');
   const [name, setName] = useState('');
+  const [password, setPassword] = useState('');
+  const [confirmPassword, setConfirmPassword] = useState('');
   const [otp, setOtp] = useState('');
-  const [otpSent, setOtpSent] = useState(false);
+  const [verificationSent, setVerificationSent] = useState(false);
   const [busy, setBusy] = useState(false);
   const [err, setErr] = useState<string | null>(null);
   const [notice, setNotice] = useState<string | null>(null);
 
-  function resetOtp() {
-    setOtpSent(false);
+  const signupReady = Boolean(name.trim() && email.trim() && phone.trim() && password && confirmPassword);
+  const resetReady = Boolean(email.trim());
+
+  function switchMode(nextMode: 'login' | 'register' | 'forgot') {
+    setMode(nextMode);
+    setVerificationSent(false);
     setOtp('');
     setErr(null);
     setNotice(null);
@@ -298,148 +309,148 @@ function LoginPage({ onDone, onBack }: { onDone: (returning: boolean) => void; o
     e.preventDefault();
     setErr(null);
     setNotice(null);
-    if (otpSent && !/^\d{6}$/.test(otp.trim())) return setErr('أدخل رمز التحقق المكوّن من 6 أرقام.');
-    if (!email.trim()) return setErr('يرجى إدخال بريدك الإلكتروني.');
-    if (!phone.trim()) return setErr('يرجى إدخال رقم الهاتف للتواصل عبر واتساب.');
-    if (mode === 'register' && !name.trim()) return setErr('يرجى إدخال اسمك الكامل.');
     setBusy(true);
     try {
-      if (!otpSent) {
-        await sendEmailOtp(email, mode === 'register');
-        setOtpSent(true);
-        setNotice('أرسلنا رمزاً من 6 أرقام إلى بريدك الإلكتروني.');
+      if (mode === 'login') {
+        if (!identifier.trim()) throw new Error('أدخل بريدك الإلكتروني أو رقم هاتفك.');
+        if (!password) throw new Error('أدخل كلمة السر.');
+        const result = await signInWithPassword(identifier, password);
+        onDone(result.returning);
         return;
       }
-      await verifyEmailOtp(email, otp);
-      const profile = await syncProfileAfterOtp({
-        email,
-        phone,
-        name: name || phone,
-        createProfile: mode === 'register',
-      });
-      onDone(mode === 'login');
+
+      if (mode === 'register') {
+        if (!signupReady) throw new Error('أكمل الاسم والبريد ورقم الهاتف وكلمتي السر أولاً.');
+        if (password.length < 6) throw new Error('اختر كلمة سر من 6 أحرف أو أرقام على الأقل.');
+        if (password !== confirmPassword) throw new Error('كلمتا السر غير متطابقتين.');
+        if (!verificationSent) {
+          await signUpWithPassword({ email, password, phone, name });
+          setVerificationSent(true);
+          setNotice('أرسلنا رمز تفعيل من 6 أرقام إلى بريدك الإلكتروني.');
+          return;
+        }
+        await verifyEmailOtp(email, otp);
+        await syncProfileAfterOtp({ email, phone, name, createProfile: true });
+        onDone(false);
+        return;
+      }
+
+      if (!resetReady) throw new Error('أدخل بريدك الإلكتروني أولاً.');
+      if (!verificationSent) {
+        await sendPasswordResetOtp(email);
+        setVerificationSent(true);
+        setNotice('أرسلنا رمز استعادة من 6 أرقام إلى بريدك الإلكتروني.');
+        return;
+      }
+      if (!password || !confirmPassword) throw new Error('أدخل كلمة السر الجديدة وتأكيدها.');
+      if (password !== confirmPassword) throw new Error('كلمتا السر غير متطابقتين.');
+      await verifyPasswordResetOtp(email, otp, password);
+      switchMode('login');
+      setIdentifier(email);
+      setPassword('');
+      setConfirmPassword('');
+      setNotice('تم تحديث كلمة السر. يمكنك تسجيل الدخول الآن.');
     } catch (ex) {
       if (ex instanceof Error && ex.message) setErr(ex.message);
       else {
-        console.error('email OTP login failed', ex);
-        setErr('تعذّر إكمال تسجيل الدخول. حاول مرة أخرى.');
+        console.error('authentication flow failed', ex);
+        setErr('تعذّر إكمال العملية. حاول مرة أخرى.');
       }
     } finally {
       setBusy(false);
     }
   }
 
+  const title = mode === 'forgot' ? 'استعادة كلمة السر' : mode === 'register' ? 'إنشاء حساب جديد' : 'تسجيل الدخول';
+  const submitLabel = mode === 'login'
+    ? 'دخول إلى حسابك'
+    : mode === 'register'
+      ? verificationSent ? 'تأكيد البريد وإنشاء الحساب' : 'إرسال رمز التفعيل'
+      : verificationSent ? 'تحديث كلمة السر' : 'إرسال رمز الاستعادة';
+  const canSubmit = mode === 'login'
+    ? Boolean(identifier.trim() && password)
+    : mode === 'register'
+      ? signupReady
+      : resetReady;
+
   return (
     <div dir="rtl" className="relative flex min-h-screen flex-col bg-[#F3F4F6] text-slate-900 font-sans">
       <FintechGridBackdrop />
       <main className="relative mx-auto flex w-full max-w-md flex-1 flex-col justify-start px-4 pb-10 pt-64 sm:px-5 sm:pt-72">
         <div className="anim-fade-up rounded-3xl border border-gray-200 bg-white p-6 shadow-xl shadow-gray-300/30 sm:p-8">
-          {/* Brand header */}
           <div className="mb-6 text-center">
-            <div className="flex justify-center">
-              <DaminLogoMark />
-            </div>
+            <div className="flex justify-center"><DaminLogoMark /></div>
             <h1 className="mt-4 text-3xl font-extrabold tracking-tight text-[#111827]">الضامن</h1>
-            <p className="mx-auto mt-2 max-w-xs whitespace-normal break-words text-sm leading-6 text-slate-500">
-              نضمن صفقات البيع والشراء بين طرفين عبر الإنترنت
-            </p>
+            <p className="mx-auto mt-2 max-w-xs whitespace-normal break-words text-sm leading-6 text-slate-500">{title}</p>
           </div>
 
-          {/* Pill tabs */}
-          <div className="mb-5 grid grid-cols-2 gap-1 rounded-full bg-gray-100 p-1">
-            <button
-              type="button"
-              onClick={() => { setMode('login'); resetOtp(); }}
-              className={`rounded-full py-2 text-sm font-bold transition ${mode === 'login' ? 'bg-[#0F172A] text-white shadow-sm' : 'text-slate-500 hover:text-slate-700'}`}
-            >
-              تسجيل الدخول
-            </button>
-            <button
-              type="button"
-              onClick={() => { setMode('register'); resetOtp(); }}
-              className={`rounded-full py-2 text-sm font-bold transition ${mode === 'register' ? 'bg-[#0F172A] text-white shadow-sm' : 'text-slate-500 hover:text-slate-700'}`}
-            >
-              حساب جديد
-            </button>
-          </div>
+          {mode !== 'forgot' ? (
+            <div className="mb-5 grid grid-cols-2 gap-1 rounded-full bg-gray-100 p-1">
+              <button type="button" onClick={() => switchMode('login')} className={`rounded-full py-2 text-sm font-bold transition ${mode === 'login' ? 'bg-[#0F172A] text-white shadow-sm' : 'text-slate-500 hover:text-slate-700'}`}>تسجيل الدخول</button>
+              <button type="button" onClick={() => switchMode('register')} className={`rounded-full py-2 text-sm font-bold transition ${mode === 'register' ? 'bg-[#0F172A] text-white shadow-sm' : 'text-slate-500 hover:text-slate-700'}`}>حساب جديد</button>
+            </div>
+          ) : (
+            <button type="button" onClick={() => switchMode('login')} className="mb-5 text-sm font-bold text-brand underline underline-offset-2">العودة إلى تسجيل الدخول</button>
+          )}
 
           <form onSubmit={submit} className="space-y-4">
             {mode === 'register' && (
               <Field label="الاسم الكامل" icon={<User className="h-4 w-4" />}>
-                <input
-                  value={name}
-                  onChange={(e) => setName(e.target.value)}
-                  placeholder="اسمك كما يظهر للطرف الآخر"
-                  className={loginInputCls}
-                />
+                <input value={name} onChange={(e) => setName(e.target.value)} placeholder="اسمك كما يظهر للطرف الآخر" autoComplete="name" className={loginInputCls} />
               </Field>
             )}
-            <Field label="البريد الإلكتروني" icon={<MessageCircle className="h-4 w-4" />}>
-              <input
-                type="email"
-                value={email}
-                onChange={(e) => { setEmail(e.target.value); setErr(null); }}
-                placeholder="name@example.com"
-                dir="ltr"
-                autoComplete="email"
-                autoFocus
-                className={loginInputCls}
-              />
-            </Field>
-            <Field label="رقم الهاتف / واتساب" icon={<Phone className="h-4 w-4" />}>
-              <input
-                value={phone}
-                onChange={(e) => { setPhone(toEnglishDigits(e.target.value)); setErr(null); }}
-                placeholder="09xxxxxxxxx"
-                dir="ltr"
-                inputMode="numeric"
-                autoComplete="tel"
-                className={loginInputCls}
-              />
-            </Field>
-            {otpSent && (
+            {mode === 'login' ? (
+              <Field label="البريد الإلكتروني أو رقم الهاتف" icon={<User className="h-4 w-4" />}>
+                <input value={identifier} onChange={(e) => { setIdentifier(toEnglishDigits(e.target.value)); setErr(null); }} placeholder="name@example.com أو 09xxxxxxxxx" autoComplete="username" autoFocus className={loginInputCls} />
+              </Field>
+            ) : (
+              <Field label="البريد الإلكتروني" icon={<MessageCircle className="h-4 w-4" />}>
+                <input type="email" value={email} onChange={(e) => { setEmail(e.target.value); setErr(null); }} placeholder="name@example.com" dir="ltr" autoComplete="email" autoFocus className={loginInputCls} />
+              </Field>
+            )}
+            {mode === 'register' && (
+              <Field label="رقم الهاتف" icon={<Phone className="h-4 w-4" />}>
+                <input value={phone} onChange={(e) => { setPhone(toEnglishDigits(e.target.value)); setErr(null); }} placeholder="09xxxxxxxxx" dir="ltr" inputMode="numeric" autoComplete="tel" className={loginInputCls} />
+              </Field>
+            )}
+            {mode !== 'forgot' || verificationSent ? (
+              <Field label={mode === 'forgot' ? 'كلمة السر الجديدة' : 'كلمة السر'} icon={<Lock className="h-4 w-4" />}>
+                <input type="password" value={password} onChange={(e) => setPassword(e.target.value)} placeholder="6 أحرف أو أرقام على الأقل" dir="ltr" autoComplete={mode === 'login' ? 'current-password' : 'new-password'} className={loginInputCls} />
+              </Field>
+            ) : null}
+            {mode === 'register' && (
+              <Field label="تأكيد كلمة السر" icon={<Lock className="h-4 w-4" />}>
+                <input type="password" value={confirmPassword} onChange={(e) => setConfirmPassword(e.target.value)} placeholder="أعد كتابة كلمة السر" dir="ltr" autoComplete="new-password" className={loginInputCls} />
+              </Field>
+            )}
+            {mode === 'forgot' && verificationSent && (
+              <Field label="تأكيد كلمة السر الجديدة" icon={<Lock className="h-4 w-4" />}>
+                <input type="password" value={confirmPassword} onChange={(e) => setConfirmPassword(e.target.value)} placeholder="أعد كتابة كلمة السر الجديدة" dir="ltr" autoComplete="new-password" className={loginInputCls} />
+              </Field>
+            )}
+            {((mode === 'register' || mode === 'forgot') && verificationSent) && (
               <Field label="رمز التحقق" icon={<Shield className="h-4 w-4" />}>
-                <input
-                  value={otp}
-                  onChange={(e) => setOtp(toEnglishDigits(e.target.value).replace(/\D/g, '').slice(0, 6))}
-                  placeholder="000000"
-                  dir="ltr"
-                  inputMode="numeric"
-                  autoComplete="one-time-code"
-                  className={`${loginInputCls} text-center tracking-[0.35em]`}
-                />
+                <input value={otp} onChange={(e) => setOtp(toEnglishDigits(e.target.value).replace(/\D/g, '').slice(0, 6))} placeholder="000000" dir="ltr" inputMode="numeric" autoComplete="one-time-code" className={`${loginInputCls} text-center tracking-[0.35em]`} />
               </Field>
             )}
 
             {err && <p role="alert" className="rounded-lg border border-red-200 bg-red-50 px-3 py-2 text-sm leading-6 text-red-700">{err}</p>}
             {notice && <p className="rounded-lg bg-green-50 px-3 py-2 text-sm font-medium text-green-700">{notice}</p>}
-
-            <button
-              type="submit"
-              disabled={busy}
-              className={
-                mode === 'login'
-                  ? 'w-full inline-flex items-center justify-center gap-2 rounded-lg bg-[#2563EB] px-4 py-3 text-sm font-bold text-white shadow-sm shadow-blue-600/20 transition hover:bg-[#1D4ED8] active:scale-[0.99] disabled:opacity-60'
-                  : 'w-full inline-flex items-center justify-center gap-2 rounded-lg bg-[#16A34A] px-4 py-3 text-sm font-bold text-white shadow-sm shadow-green-600/20 transition hover:bg-green-700 active:scale-[0.99] disabled:opacity-60'
-              }
-            >
+            <button type="submit" disabled={busy || !canSubmit} className={`w-full inline-flex items-center justify-center gap-2 rounded-lg px-4 py-3 text-sm font-bold text-white shadow-sm transition active:scale-[0.99] disabled:cursor-not-allowed disabled:opacity-50 ${mode === 'login' ? 'bg-[#2563EB] shadow-blue-600/20 hover:bg-[#1D4ED8]' : 'bg-[#16A34A] shadow-green-600/20 hover:bg-green-700'}`}>
               {busy ? <Loader2 className="h-5 w-5 animate-spin" /> : <ArrowLeft className="h-5 w-5" />}
-              {otpSent ? 'تأكيد الرمز والدخول' : 'إرسال رمز التحقق'}
+              {submitLabel}
             </button>
           </form>
 
+          {mode === 'login' && (
+            <button type="button" onClick={() => switchMode('forgot')} className="mt-4 w-full text-center text-xs font-bold text-brand underline underline-offset-2">نسيت كلمة السر؟ استعدها عبر البريد</button>
+          )}
           <p className="mt-4 text-center text-xs leading-5 text-slate-400">
-            {otpSent ? 'تحقق من بريدك الإلكتروني وأدخل الرمز خلال دقائق.' : mode === 'login' ? 'سيصلك رمز جديد إلى بريدك الإلكتروني عند كل دخول.' : 'بإنشاء الحساب توافق على شروط الضمان. رقم هاتفك محفوظ للتواصل عبر واتساب.'}
+            {mode === 'forgot' ? 'سيتم تسجيل الخروج بعد تحديث كلمة السر.' : mode === 'register' ? 'سيصلك رمز تفعيل من 6 أرقام إلى بريدك الإلكتروني بعد إكمال البيانات.' : 'يمكنك الدخول باستخدام بريدك الإلكتروني أو رقم الهاتف المسجل.'}
           </p>
         </div>
 
-        <button
-          onClick={onBack}
-          className="relative mx-auto mt-6 inline-flex items-center gap-1.5 text-sm font-medium text-slate-500 transition hover:text-slate-700"
-        >
-          <ArrowRight className="h-4 w-4" />
-          رجوع
-        </button>
+        <button onClick={onBack} className="relative mx-auto mt-6 inline-flex items-center gap-1.5 text-sm font-medium text-slate-500 transition hover:text-slate-700"><ArrowRight className="h-4 w-4" />رجوع</button>
       </main>
       <SupportFooter />
     </div>
@@ -1586,6 +1597,8 @@ function GuaranteeDetailPage({ id, onBack }: { id: string; onBack: () => void })
   const [regName, setRegName] = useState('');
   const [regEmail, setRegEmail] = useState('');
   const [regPhone, setRegPhone] = useState('');
+  const [regPassword, setRegPassword] = useState('');
+  const [regConfirmPassword, setRegConfirmPassword] = useState('');
   const [regOtp, setRegOtp] = useState('');
   const [regOtpSent, setRegOtpSent] = useState(false);
   const [regBank, setRegBank] = useState('');
@@ -1745,9 +1758,11 @@ function GuaranteeDetailPage({ id, onBack }: { id: string; onBack: () => void })
     setConfirming(true);
     try {
       if (!regOtpSent) {
-        await sendEmailOtp(regEmail, true);
+        if (regPassword.length < 6) throw new Error('اختر كلمة سر من 6 أحرف أو أرقام على الأقل.');
+        if (regPassword !== regConfirmPassword) throw new Error('كلمتا السر غير متطابقتين.');
+        await signUpWithPassword({ email: regEmail, password: regPassword, phone: regPhone, name: regName });
         setRegOtpSent(true);
-        setRegErr('تم إرسال رمز من 6 أرقام إلى بريدك الإلكتروني. أدخله لإكمال الدفع.');
+        setRegErr('تم إرسال رمز تفعيل من 6 أرقام إلى بريدك الإلكتروني. أدخله لإكمال الدفع.');
         setConfirming(false);
         return;
       }
@@ -2594,6 +2609,28 @@ function GuaranteeDetailPage({ id, onBack }: { id: string; onBack: () => void })
                         placeholder="name@example.com"
                         dir="ltr"
                         autoComplete="email"
+                        className={inputCls}
+                      />
+                    </Field>
+                    <Field label="كلمة السر" icon={<Lock className="h-4 w-4" />}>
+                      <input
+                        type="password"
+                        value={regPassword}
+                        onChange={(e) => setRegPassword(e.target.value)}
+                        placeholder="6 أحرف أو أرقام على الأقل"
+                        dir="ltr"
+                        autoComplete="new-password"
+                        className={inputCls}
+                      />
+                    </Field>
+                    <Field label="تأكيد كلمة السر" icon={<Lock className="h-4 w-4" />}>
+                      <input
+                        type="password"
+                        value={regConfirmPassword}
+                        onChange={(e) => setRegConfirmPassword(e.target.value)}
+                        placeholder="أعد كتابة كلمة السر"
+                        dir="ltr"
+                        autoComplete="new-password"
                         className={inputCls}
                       />
                     </Field>

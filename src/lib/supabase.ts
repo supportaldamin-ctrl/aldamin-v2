@@ -210,23 +210,80 @@ function authErrorMessage(error: { message?: string }, fallback: string): string
   return fallback;
 }
 
-export async function sendEmailOtp(email: string, shouldCreateUser: boolean): Promise<void> {
+function validEmail(email: string): string {
   const clean = cleanEmail(email);
-  if (!clean || !/^\S+@\S+\.\S+$/.test(clean)) {
-    throw new Error('أدخل بريداً إلكترونياً صحيحاً.');
+  if (!clean || !/^\S+@\S+\.\S+$/.test(clean)) throw new Error('أدخل بريداً إلكترونياً صحيحاً.');
+  return clean;
+}
+
+async function findProfileByIdentifier(identifier: string): Promise<Profile | null> {
+  const clean = identifier.trim();
+  const query = supabase.from('profiles').select('id, email, phone, display_name, bank, bank_account, created_at');
+  const result = clean.includes('@')
+    ? await query.eq('email', cleanEmail(clean)).maybeSingle()
+    : await query.eq('phone', normalizePhone(clean)).maybeSingle();
+  if (result.error) {
+    console.error('profile auth lookup failed', result.error);
+    throw new Error('تعذّر العثور على الحساب. حاول مرة أخرى.');
   }
-  const { error } = await supabase.auth.signInWithOtp({
-    email: clean,
-    options: { shouldCreateUser },
-  });
+  return (result.data as Profile | null) ?? null;
+}
+
+export async function signInWithPassword(identifier: string, password: string): Promise<{ profile: Profile; returning: boolean }> {
+  const cleanIdentifier = identifier.trim();
+  if (!cleanIdentifier) throw new Error('أدخل بريدك الإلكتروني أو رقم هاتفك.');
+  if (!password) throw new Error('أدخل كلمة السر.');
+  const knownProfile = await findProfileByIdentifier(cleanIdentifier);
+  if (!knownProfile?.email) throw new Error('لا يوجد حساب بهذا البريد أو الرقم. أنشئ حساباً جديداً أولاً.');
+  const { data, error } = await supabase.auth.signInWithPassword({ email: knownProfile.email, password });
+  if (error) {
+    console.error('password sign-in failed', error);
+    throw new Error(error.message.toLowerCase().includes('email not confirmed')
+      ? 'يرجى تأكيد بريدك الإلكتروني أولاً.'
+      : 'بيانات الدخول غير صحيحة. تحقق منها وحاول مرة أخرى.');
+  }
+  if (!data.user) throw new Error('تعذّر تسجيل الدخول. حاول مرة أخرى.');
+  persist(knownProfile);
+  return { profile: knownProfile, returning: true };
+}
+
+export async function sendEmailOtp(email: string, shouldCreateUser: boolean): Promise<void> {
+  const clean = validEmail(email);
+  const { error } = await supabase.auth.signInWithOtp({ email: clean, options: { shouldCreateUser } });
   if (error) {
     console.error('email OTP request failed', error);
     throw new Error(authErrorMessage(error, 'تعذّر إرسال رمز التحقق. حاول مرة أخرى.'));
   }
 }
 
+export async function signUpWithPassword(input: {
+  email: string;
+  password: string;
+  phone: string;
+  name: string;
+}): Promise<void> {
+  const email = validEmail(input.email);
+  const name = input.name.replace(/\s+/g, ' ').trim();
+  const phone = normalizePhone(input.phone);
+  if (!name) throw new Error('يرجى إدخال اسمك الكامل.');
+  if (!phone) throw new Error('يرجى إدخال رقم الهاتف للتواصل.');
+  if (input.password.length < 6) throw new Error('اختر كلمة سر من 6 أحرف أو أرقام على الأقل.');
+  const { error } = await supabase.auth.signUp({
+    email,
+    password: input.password,
+    options: { data: { display_name: name, phone } },
+  });
+  if (error) {
+    console.error('password sign-up failed', error);
+    throw new Error(error.message.toLowerCase().includes('already registered')
+      ? 'هذا البريد مسجل مسبقاً. استخدم تسجيل الدخول.'
+      : authErrorMessage(error, 'تعذّر إنشاء الحساب. حاول مرة أخرى.'));
+  }
+  await sendEmailOtp(email, false);
+}
+
 export async function verifyEmailOtp(email: string, token: string): Promise<void> {
-  const clean = cleanEmail(email);
+  const clean = validEmail(email);
   const cleanToken = token.trim();
   if (!/^\d{6}$/.test(cleanToken)) throw new Error('أدخل رمز التحقق المكوّن من 6 أرقام.');
   const { data, error } = await supabase.auth.verifyOtp({ email: clean, token: cleanToken, type: 'email' });
@@ -235,6 +292,32 @@ export async function verifyEmailOtp(email: string, token: string): Promise<void
     throw new Error(authErrorMessage(error, 'رمز التحقق غير صحيح أو انتهت صلاحيته.'));
   }
   if (!data.user) throw new Error('تعذّر تأكيد الحساب. أعد إرسال الرمز وحاول مرة أخرى.');
+}
+
+export async function sendPasswordResetOtp(email: string): Promise<void> {
+  const clean = validEmail(email);
+  const { error } = await supabase.auth.resetPasswordForEmail(clean);
+  if (error) {
+    console.error('password reset request failed', error);
+    throw new Error(authErrorMessage(error, 'تعذّر إرسال رمز استعادة كلمة السر. حاول مرة أخرى.'));
+  }
+}
+
+export async function verifyPasswordResetOtp(email: string, token: string, password: string): Promise<void> {
+  const clean = validEmail(email);
+  if (!/^\d{6}$/.test(token.trim())) throw new Error('أدخل رمز التحقق المكوّن من 6 أرقام.');
+  if (password.length < 6) throw new Error('اختر كلمة سر من 6 أحرف أو أرقام على الأقل.');
+  const { data, error } = await supabase.auth.verifyOtp({ email: clean, token: token.trim(), type: 'recovery' });
+  if (error || !data.session) {
+    console.error('password reset OTP verification failed', error);
+    throw new Error('رمز الاستعادة غير صحيح أو انتهت صلاحيته.');
+  }
+  const { error: updateError } = await supabase.auth.updateUser({ password });
+  if (updateError) {
+    console.error('password reset update failed', updateError);
+    throw new Error('تعذّر تحديث كلمة السر. حاول مرة أخرى.');
+  }
+  await supabase.auth.signOut();
 }
 
 export async function syncProfileAfterOtp(input: {
