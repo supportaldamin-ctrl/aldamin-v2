@@ -229,7 +229,7 @@ async function findProfileByIdentifier(identifier: string): Promise<Profile | nu
   return (result.data as Profile | null) ?? null;
 }
 
-export async function signInWithPassword(identifier: string, password: string): Promise<{ profile: Profile; returning: boolean }> {
+export async function signInWithPassword(identifier: string, password: string, remember = true): Promise<{ profile: Profile; returning: boolean }> {
   const cleanIdentifier = identifier.trim();
   if (!cleanIdentifier) throw new Error('أدخل بريدك الإلكتروني أو رقم هاتفك.');
   if (!password) throw new Error('أدخل كلمة السر.');
@@ -243,7 +243,7 @@ export async function signInWithPassword(identifier: string, password: string): 
       : 'بيانات الدخول غير صحيحة. تحقق منها وحاول مرة أخرى.');
   }
   if (!data.user) throw new Error('تعذّر تسجيل الدخول. حاول مرة أخرى.');
-  persist(knownProfile);
+  persist(knownProfile, remember);
   return { profile: knownProfile, returning: true };
 }
 
@@ -342,7 +342,7 @@ export async function syncProfileAfterOtp(input: {
   const rows = (data ?? []) as Profile[];
   if (!rows[0]) throw new Error('تعذّر حفظ بيانات الحساب. حاول مرة أخرى.');
   const profile = rows[0];
-  persist(profile);
+  persist(profile, true);
   return profile;
 }
 
@@ -378,12 +378,14 @@ function rpcMessage(err: { message?: string }, fallback: string): string {
 }
 
 export function persistSession(p: Profile) {
-  persist(p);
+  persist(p, true);
 }
 
+// The session lives in localStorage when the user chose "remember me", and in
+// sessionStorage (cleared when the browser closes) otherwise.
 export function currentSession(): Profile | null {
   try {
-    const raw = localStorage.getItem(SESSION_KEY);
+    const raw = localStorage.getItem(SESSION_KEY) ?? sessionStorage.getItem(SESSION_KEY);
     if (!raw) return null;
     return JSON.parse(raw) as Profile;
   } catch {
@@ -393,10 +395,19 @@ export function currentSession(): Profile | null {
 
 export function clearSession() {
   localStorage.removeItem(SESSION_KEY);
+  sessionStorage.removeItem(SESSION_KEY);
 }
 
-function persist(p: Profile) {
-  localStorage.setItem(SESSION_KEY, JSON.stringify(p));
+function persist(p: Profile, remember: boolean) {
+  try {
+    if (remember) {
+      localStorage.setItem(SESSION_KEY, JSON.stringify(p));
+      sessionStorage.removeItem(SESSION_KEY);
+    } else {
+      sessionStorage.setItem(SESSION_KEY, JSON.stringify(p));
+      localStorage.removeItem(SESSION_KEY);
+    }
+  } catch { /* ignore */ }
 }
 
 export function normalizePhone(p: string | null | undefined): string {

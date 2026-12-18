@@ -290,6 +290,7 @@ function LoginPage({ onDone, onBack }: { onDone: (returning: boolean) => void; o
   const [confirmPassword, setConfirmPassword] = useState('');
   const [otp, setOtp] = useState('');
   const [verificationSent, setVerificationSent] = useState(false);
+  const [rememberMe, setRememberMe] = useState(true);
   const [busy, setBusy] = useState(false);
   const [err, setErr] = useState<string | null>(null);
   const [notice, setNotice] = useState<string | null>(null);
@@ -314,7 +315,7 @@ function LoginPage({ onDone, onBack }: { onDone: (returning: boolean) => void; o
       if (mode === 'login') {
         if (!identifier.trim()) throw new Error('أدخل بريدك الإلكتروني أو رقم هاتفك.');
         if (!password) throw new Error('أدخل كلمة السر.');
-        const result = await signInWithPassword(identifier, password);
+        const result = await signInWithPassword(identifier, password, rememberMe);
         onDone(result.returning);
         return;
       }
@@ -432,6 +433,18 @@ function LoginPage({ onDone, onBack }: { onDone: (returning: boolean) => void; o
               <Field label="رمز التحقق" icon={<Shield className="h-4 w-4" />}>
                 <input value={otp} onChange={(e) => setOtp(toEnglishDigits(e.target.value).replace(/\D/g, '').slice(0, 6))} placeholder="000000" dir="ltr" inputMode="numeric" autoComplete="one-time-code" className={`${loginInputCls} text-center tracking-[0.35em]`} />
               </Field>
+            )}
+
+            {mode === 'login' && (
+              <label className="flex cursor-pointer items-center justify-end gap-2 text-sm text-slate-600 select-none">
+                <input
+                  type="checkbox"
+                  checked={rememberMe}
+                  onChange={(e) => setRememberMe(e.target.checked)}
+                  className="h-4 w-4 cursor-pointer accent-[#2563EB]"
+                />
+                تذكرني وأبقني مسجلاً للدخول
+              </label>
             )}
 
             {err && <p role="alert" className="rounded-lg border border-red-200 bg-red-50 px-3 py-2 text-sm leading-6 text-red-700">{err}</p>}
