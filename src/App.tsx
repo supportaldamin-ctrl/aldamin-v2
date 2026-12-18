@@ -492,7 +492,7 @@ function LoginPage({ onDone, onBack }: { onDone: (returning: boolean) => void; o
               </Field>
             )}
             {mode === 'register' && (
-              <Field label="رقم الهاتف (اختياري)" icon={<Phone className="h-4 w-4" />}>
+              <Field label="رقم الهاتف" icon={<Phone className="h-4 w-4" />}>
                 <input value={phone} onChange={(e) => { setPhone(toEnglishDigits(e.target.value)); setErr(null); }} placeholder="09xxxxxxxxx" dir="ltr" inputMode="numeric" autoComplete="tel" className={loginInputCls} />
               </Field>
             )}
