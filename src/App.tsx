@@ -81,6 +81,7 @@ import {
   buildWhatsAppLink,
 } from '@/lib/supabase';
 import { formatCurrency, formatAmountInput, formatDate, formatDateTime, formatDuration, countdown } from '@/lib/format';
+import AdminDashboard from '@/components/AdminDashboard';
 
 type Route =
   | { name: 'welcome' }
@@ -153,14 +154,21 @@ export default function App() {
   const [admin, setAdmin] = useState<boolean | null>(null);
 
   useEffect(() => {
+    const session = currentSession();
+    if (!session) {
+      setAdmin(false);
+      return;
+    }
+
     let cancelled = false;
     (async () => {
-      const signedIn = Boolean(currentSession());
-      const result = signedIn ? await isCurrentUserAdmin() : false;
-      if (!cancelled) setAdmin(result);
+      const result = await isCurrentUserAdmin();
+      if (cancelled) return;
+      setAdmin(result);
+      if (result && parseRoute().name !== 'admin') setHash({ name: 'admin' });
     })();
     return () => { cancelled = true; };
-  }, [route]);
+  }, [route.name]);
 
   useEffect(() => {
     const onHash = () => setRoute(parseRoute());
@@ -172,10 +180,12 @@ export default function App() {
     };
   }, []);
 
-  // The admin lands straight on the dashboard; the normal user home is never
-  // rendered for an admin session.
-  if (admin === true && route.name !== 'admin') {
-    return <AdminPage onBack={() => setHash({ name: 'home' })} />;
+  if (currentSession() && (admin === null || (admin === true && route.name !== 'admin'))) {
+    return (
+      <div dir="rtl" className="flex min-h-screen items-center justify-center bg-slate-100">
+        <Loader2 className="h-8 w-8 animate-spin text-brand" />
+      </div>
+    );
   }
   if (route.name === 'admin') {
     return <AdminPage onBack={() => setHash({ name: 'home' })} />;
@@ -188,6 +198,7 @@ export default function App() {
   }
   if (route.name === 'login') {
     return <LoginPage onDone={(returning) => {
+      setAdmin(null);
       try { sessionStorage.setItem('dhamin_welcome_back', returning ? '1' : '0'); } catch { /* ignore */ }
       setHash({ name: 'home' });
     }} onBack={() => setHash({ name: 'welcome' })} />;
@@ -3199,10 +3210,10 @@ function AdminPage({ onBack }: { onBack: () => void }) {
       </div>
     );
   }
-  return <AdminDashboard onBack={onBack} onLogout={logout} />;
+  return <AdminDashboard onLogout={logout} />;
 }
 
-function AdminDashboard({ onBack, onLogout }: { onBack: () => void; onLogout: () => void }) {
+function LegacyAdminDashboard({ onBack, onLogout }: { onBack: () => void; onLogout: () => void }) {
   const [items, setItems] = useState<Guarantee[]>([]);
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState<string | null>(null);
