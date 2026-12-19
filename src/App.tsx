@@ -77,6 +77,7 @@ import {
   detectRole,
   normalizePhone,
   phoneVariants,
+  isCurrentUserAdmin,
   buildWhatsAppLink,
 } from '@/lib/supabase';
 import { formatCurrency, formatAmountInput, formatDate, formatDateTime, formatDuration, countdown } from '@/lib/format';
@@ -149,6 +150,17 @@ function setHash(route: Route) {
 
 export default function App() {
   const [route, setRoute] = useState<Route>(parseRoute());
+  const [admin, setAdmin] = useState<boolean | null>(null);
+
+  useEffect(() => {
+    let cancelled = false;
+    (async () => {
+      const signedIn = Boolean(currentSession());
+      const result = signedIn ? await isCurrentUserAdmin() : false;
+      if (!cancelled) setAdmin(result);
+    })();
+    return () => { cancelled = true; };
+  }, [route]);
 
   useEffect(() => {
     const onHash = () => setRoute(parseRoute());
@@ -160,6 +172,11 @@ export default function App() {
     };
   }, []);
 
+  // The admin is routed straight to the dashboard; the normal user home is
+  // never rendered for an admin session, on any route.
+  if (admin === true && route.name !== 'admin') {
+    return <AdminPage onBack={() => setHash({ name: 'home' })} />;
+  }
   if (route.name === 'admin') {
     return <AdminPage onBack={() => setHash({ name: 'home' })} />;
   }
@@ -3146,23 +3163,8 @@ function AdminPage({ onBack }: { onBack: () => void }) {
     }
     let cancelled = false;
     (async () => {
-      const session = currentSession();
-      if (!session?.email) {
-        if (!cancelled) setIsAdmin(false);
-        return;
-      }
-      const { data, error } = await supabase
-        .from('profiles')
-        .select('is_admin')
-        .eq('email', session.email)
-        .maybeSingle();
-      if (cancelled) return;
-      if (error) {
-        console.error('admin check failed', error);
-        setIsAdmin(false);
-        return;
-      }
-      setIsAdmin(Boolean((data as { is_admin?: boolean } | null)?.is_admin));
+      const result = await isCurrentUserAdmin();
+      if (!cancelled) setIsAdmin(result);
     })();
     return () => { cancelled = true; };
   }, [authed]);

@@ -112,7 +112,20 @@ export interface Profile {
   display_name: string;
   bank: string | null;
   bank_account: string | null;
+  is_admin?: boolean;
   created_at?: string;
+}
+
+// Reads the caller's admin flag straight from the database. The is_admin
+// column is not granted to app roles, so this RPC-style read goes through a
+// SECURITY DEFINER helper that keeps the column hidden from clients.
+export async function isCurrentUserAdmin(): Promise<boolean> {
+  const { data, error } = await supabase.rpc('current_user_is_admin');
+  if (error) {
+    console.error('admin check failed', error);
+    return false;
+  }
+  return data === true;
 }
 
 export interface BankAccount {
