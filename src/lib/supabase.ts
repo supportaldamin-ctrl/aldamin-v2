@@ -9,9 +9,6 @@ const supabaseAnonKey =
 
 export const supabase = createClient(supabaseUrl, supabaseAnonKey);
 
-// Keep false for temporary testing; set true when email verification is ready.
-export const ENABLE_AUTH_VERIFICATION = false;
-
 export type GuaranteeStatus = 'active' | 'completed' | 'disputed';
 export type PaymentStatus = 'unpaid' | 'paid' | 'verified' | 'released' | 'refunded';
 export type DurationUnit = 'hours' | 'days';
@@ -153,20 +150,23 @@ export async function getCurrentUserAdminStatus(user: AuthenticatedUser): Promis
   }
 
   if (!profile) {
+    // Profile row missing at login: the authenticated user exists in Supabase
+    // Auth but not in `profiles`. Create it through the server-side RPC so the
+    // row is keyed to auth.uid() — never through a client-side insert.
     const metadata = user.user_metadata ?? {};
     const displayName = typeof metadata.display_name === 'string' && metadata.display_name.trim()
       ? metadata.display_name
       : 'مستخدم جديد';
     const phone = typeof metadata.phone === 'string' ? metadata.phone : '';
     if (!email) {
-      console.error('admin profile sync skipped: authenticated user has no email', { userId: user.id });
-      return { userId: user.id, email, isAdmin: false, profileExists: false, error: 'لا يوجد بريد مرتبط بحساب Auth.' };
+      console.error('profile sync skipped: authenticated user has no email', { userId: user.id });
+      return { userId: user.id, email, isAdmin: false, profileExists: false, error: 'لا يوجد بريد مرتبط بحساب المصادقة.' };
     }
     try {
-      profile = await syncProfileForTesting({ email, phone, name: displayName });
+      profile = await syncProfileAfterOtp({ email, phone, name: displayName, createProfile: true });
     } catch (syncError) {
-      console.error('admin profile sync failed', { userId: user.id, email, syncError });
-      return { userId: user.id, email, isAdmin: false, profileExists: false, error: 'تعذّر إنشاء ملف الحساب في profiles.' };
+      console.error('profile sync failed', { userId: user.id, email, syncError });
+      return { userId: user.id, email, isAdmin: false, profileExists: false, error: 'تعذّر إنشاء ملف الحساب في قاعدة البيانات.' };
     }
   }
 
@@ -320,24 +320,20 @@ export async function signInWithPassword(identifier: string, password: string, r
   const { data, error } = await supabase.auth.signInWithPassword({ email, password });
   if (error) {
     console.error('password sign-in failed', error);
-    if (!knownProfile) throw new Error('لا يوجد حساب بهذا البريد. أنشئ حساباً جديداً أولاً.');
-    if (error.message.toLowerCase().includes('email not confirmed') && !ENABLE_AUTH_VERIFICATION) {
-      persist(knownProfile, remember);
-      return { profile: knownProfile, returning: true };
+    if (error.message.toLowerCase().includes('email not confirmed')) {
+      throw new Error('يرجى تأكيد بريدك الإلكتروني أولاً.');
     }
-    throw new Error(error.message.toLowerCase().includes('email not confirmed')
-      ? 'يرجى تأكيد بريدك الإلكتروني أولاً.'
-      : 'بيانات الدخول غير صحيحة. تحقق منها وحاول مرة أخرى.');
+    throw new Error('بيانات الدخول غير صحيحة. تحقق منها وحاول مرة أخرى.');
   }
   if (!data.user) throw new Error('تعذّر تسجيل الدخول. حاول مرة أخرى.');
   let profile = knownProfile;
   if (!profile) {
+    // Missing profile row (failed sign-up save): repair through the
+    // authenticated server-side RPC so the row is keyed to auth.uid().
     const meta = (data.user.user_metadata ?? {}) as { display_name?: unknown; phone?: unknown };
     const name = typeof meta.display_name === 'string' && meta.display_name.trim() ? meta.display_name : 'مستخدم جديد';
     const phone = typeof meta.phone === 'string' ? meta.phone : '';
-    profile = ENABLE_AUTH_VERIFICATION
-      ? await syncProfileAfterOtp({ email, phone, name, createProfile: true })
-      : await syncProfileForTesting({ email, phone, name });
+    profile = await syncProfileAfterOtp({ email, phone, name, createProfile: true });
   }
   persist(profile, remember);
   return { profile, returning: true };
@@ -376,36 +372,6 @@ export async function signUpWithPassword(input: {
         ? 'كلمة السر ضعيفة وسهلة التخمين. اختر كلمة سر أقوى: 8 أحرف على الأقل مع أرقام وحروف كبيرة وصغيرة.'
         : authErrorMessage(error, 'تعذّر إنشاء الحساب. حاول مرة أخرى.'));
   }
-  if (ENABLE_AUTH_VERIFICATION) await sendEmailOtp(email, false);
-}
-
-export async function syncProfileForTesting(input: {
-  email: string;
-  phone?: string;
-  name: string;
-}): Promise<Profile> {
-  const email = validEmail(input.email);
-  const phone = normalizePhone(input.phone) || null;
-  const name = input.name.replace(/\s+/g, ' ').trim();
-  if (!name) throw new Error('يرجى إدخال اسمك الكامل.');
-
-  const select = 'id, email, phone, display_name, bank, bank_account, created_at';
-  const existing = await supabase.from('profiles').select(select).eq('email', email).maybeSingle();
-  if (existing.error) {
-    console.error('testing profile lookup failed', existing.error);
-    throw new Error('تعذّر حفظ بيانات الحساب. حاول مرة أخرى.');
-  }
-
-  const result = existing.data
-    ? await supabase.from('profiles').update({ display_name: name, phone }).eq('id', existing.data.id).select(select).maybeSingle()
-    : await supabase.from('profiles').insert({ email, phone, display_name: name }).select(select).maybeSingle();
-  if (result.error || !result.data) {
-    console.error('testing profile sync failed', result.error);
-    throw new Error('تعذّر حفظ بيانات الحساب. حاول مرة أخرى.');
-  }
-  const profile = result.data as Profile;
-  persist(profile, true);
-  return profile;
 }
 
 // Supabase rejects passwords found in breach lists with code "weak_password";

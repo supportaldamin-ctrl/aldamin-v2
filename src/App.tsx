@@ -55,11 +55,8 @@ import {
   type BankAccount,
   PAYMENT_ACCOUNT,
   DISPUTE_EVIDENCE_HOURS,
-  sendEmailOtp,
   verifyEmailOtp,
   syncProfileAfterOtp,
-  syncProfileForTesting,
-  ENABLE_AUTH_VERIFICATION,
   signInWithPassword,
   signUpWithPassword,
   sendPasswordResetOtp,
@@ -483,11 +480,6 @@ function LoginPage({ onDone, onBack }: { onDone: (returning: boolean) => void; o
         if (password !== confirmPassword) throw new Error('كلمتا السر غير متطابقتين.');
         if (!verificationSent) {
           await signUpWithPassword({ email, password, phone, name });
-          if (!ENABLE_AUTH_VERIFICATION) {
-            await syncProfileForTesting({ email, phone, name });
-            onDone(false);
-            return;
-          }
           setVerificationSent(true);
           setNotice('أرسلنا رمز تفعيل من 6 أرقام إلى بريدك الإلكتروني.');
           return;
@@ -528,9 +520,7 @@ function LoginPage({ onDone, onBack }: { onDone: (returning: boolean) => void; o
   const submitLabel = mode === 'login'
     ? 'دخول إلى حسابك'
     : mode === 'register'
-      ? ENABLE_AUTH_VERIFICATION
-        ? verificationSent ? 'تأكيد البريد وإنشاء الحساب' : 'إرسال رمز التفعيل'
-        : 'إنشاء الحساب'
+      ? verificationSent ? 'تأكيد البريد وإنشاء الحساب' : 'إرسال رمز التفعيل'
       : verificationSent ? 'تحديث كلمة السر' : 'إرسال رمز الاستعادة';
   const canSubmit = mode === 'login'
     ? Boolean(identifier.trim() && password)
@@ -627,9 +617,7 @@ function LoginPage({ onDone, onBack }: { onDone: (returning: boolean) => void; o
             <p className="mt-4 text-center text-xs leading-5 text-slate-400">
               {mode === 'forgot'
                 ? 'سيتم تسجيل الخروج بعد تحديث كلمة السر.'
-                : ENABLE_AUTH_VERIFICATION
-                  ? 'سيصلك رمز تفعيل من 6 أرقام إلى بريدك الإلكتروني بعد إكمال البيانات.'
-                  : 'سيتم إنشاء الحساب مباشرة بعد إكمال البيانات.'}
+                : 'سيصلك رمز تفعيل من 6 أرقام إلى بريدك الإلكتروني بعد إكمال البيانات.'}
             </p>
           )}
         </div>
@@ -1977,19 +1965,13 @@ function GuaranteeDetailPage({ id, onBack }: { id: string; onBack: () => void })
         if (regPassword.length < 6) throw new Error('اختر كلمة سر من 6 أحرف أو أرقام على الأقل.');
         if (regPassword !== regConfirmPassword) throw new Error('كلمتا السر غير متطابقتين.');
         await signUpWithPassword({ email: regEmail, password: regPassword, phone: regPhone, name: regName });
-        if (ENABLE_AUTH_VERIFICATION) {
-          setRegOtpSent(true);
-          setRegErr('تم إرسال رمز تفعيل من 6 أرقام إلى بريدك الإلكتروني. أدخله لإكمال الدفع.');
-          setConfirming(false);
-          return;
-        }
+        setRegOtpSent(true);
+        setRegErr('تم إرسال رمز تفعيل من 6 أرقام إلى بريدك الإلكتروني. أدخله لإكمال الدفع.');
+        setConfirming(false);
+        return;
       }
-      const prof = ENABLE_AUTH_VERIFICATION
-        ? await (async () => {
-            await verifyEmailOtp(regEmail, regOtp);
-            return syncProfileAfterOtp({ email: regEmail, phone: regPhone, name: regName, createProfile: true });
-          })()
-        : await syncProfileForTesting({ email: regEmail, phone: regPhone, name: regName });
+      await verifyEmailOtp(regEmail, regOtp);
+      const prof = await syncProfileAfterOtp({ email: regEmail, phone: regPhone, name: regName, createProfile: true });
       // Persist the entered bank account on the profile so the buyer never
       // has to type it again in future deals.
       if (!myBankAccounts.some((a) => a.account_number === regBankAccount.trim())) {
@@ -2896,7 +2878,7 @@ function GuaranteeDetailPage({ id, onBack }: { id: string; onBack: () => void })
                       className="w-full inline-flex items-center justify-center gap-2 rounded-lg bg-green-600 px-4 py-3 text-sm font-bold text-white shadow-sm transition hover:bg-green-700 active:scale-[0.99] disabled:opacity-60"
                     >
                       {confirming ? <Loader2 className="h-5 w-5 animate-spin" /> : <CheckCircle2 className="h-5 w-5" />}
-                      {regOtpSent ? 'تأكيد الرمز وإتمام الدفع' : ENABLE_AUTH_VERIFICATION ? 'إرسال رمز التحقق' : 'إتمام التسجيل والدفع'}
+                      {regOtpSent ? 'تأكيد الرمز وإتمام الدفع' : 'إرسال رمز التحقق'}
                     </button>
                   </form>
                 </Overlay>
