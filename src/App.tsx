@@ -150,6 +150,17 @@ function setHash(route: Route) {
 
 export default function App() {
   const [route, setRoute] = useState<Route>(parseRoute());
+  const [admin, setAdmin] = useState<boolean | null>(null);
+
+  useEffect(() => {
+    let cancelled = false;
+    (async () => {
+      const signedIn = Boolean(currentSession());
+      const result = signedIn ? await isCurrentUserAdmin() : false;
+      if (!cancelled) setAdmin(result);
+    })();
+    return () => { cancelled = true; };
+  }, [route]);
 
   useEffect(() => {
     const onHash = () => setRoute(parseRoute());
@@ -161,6 +172,11 @@ export default function App() {
     };
   }, []);
 
+  // The admin lands straight on the dashboard; the normal user home is never
+  // rendered for an admin session.
+  if (admin === true && route.name !== 'admin') {
+    return <AdminPage onBack={() => setHash({ name: 'home' })} />;
+  }
   if (route.name === 'admin') {
     return <AdminPage onBack={() => setHash({ name: 'home' })} />;
   }
