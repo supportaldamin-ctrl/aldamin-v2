@@ -55,8 +55,6 @@ import {
   type BankAccount,
   PAYMENT_ACCOUNT,
   DISPUTE_EVIDENCE_HOURS,
-  verifyEmailOtp,
-  syncProfileAfterOtp,
   signInWithPassword,
   signUpWithPassword,
   sendPasswordResetOtp,
@@ -478,14 +476,7 @@ function LoginPage({ onDone, onBack }: { onDone: (returning: boolean) => void; o
         if (!signupReady) throw new Error('أكمل الاسم والبريد وكلمتي السر أولاً.');
         if (password.length < 6) throw new Error('اختر كلمة سر من 6 أحرف أو أرقام على الأقل.');
         if (password !== confirmPassword) throw new Error('كلمتا السر غير متطابقتين.');
-        if (!verificationSent) {
-          await signUpWithPassword({ email, password, phone, name });
-          setVerificationSent(true);
-          setNotice('أرسلنا رمز تفعيل من 6 أرقام إلى بريدك الإلكتروني.');
-          return;
-        }
-        await verifyEmailOtp(email, otp);
-        await syncProfileAfterOtp({ email, phone, name, createProfile: true });
+        await signUpWithPassword({ email, password, phone, name });
         onDone(false);
         return;
       }
@@ -520,7 +511,7 @@ function LoginPage({ onDone, onBack }: { onDone: (returning: boolean) => void; o
   const submitLabel = mode === 'login'
     ? 'دخول إلى حسابك'
     : mode === 'register'
-      ? verificationSent ? 'تأكيد البريد وإنشاء الحساب' : 'إرسال رمز التفعيل'
+      ? 'إنشاء الحساب'
       : verificationSent ? 'تحديث كلمة السر' : 'إرسال رمز الاستعادة';
   const canSubmit = mode === 'login'
     ? Boolean(identifier.trim() && password)
@@ -584,7 +575,7 @@ function LoginPage({ onDone, onBack }: { onDone: (returning: boolean) => void; o
                 <PasswordInput value={confirmPassword} onChange={setConfirmPassword} placeholder="أعد كتابة كلمة السر الجديدة" autoComplete="new-password" />
               </Field>
             )}
-            {((mode === 'register' || mode === 'forgot') && verificationSent) && (
+            {mode === 'forgot' && verificationSent && (
               <Field label="رمز التحقق" icon={<Shield className="h-4 w-4" />}>
                 <input value={otp} onChange={(e) => setOtp(toEnglishDigits(e.target.value).replace(/\D/g, '').slice(0, 6))} placeholder="000000" dir="ltr" inputMode="numeric" autoComplete="one-time-code" className="h-14 w-full rounded-xl border-2 border-slate-200 bg-white px-4 text-center text-2xl font-semibold tracking-[0.5em] text-slate-900 shadow-sm outline-none transition placeholder:text-slate-300 focus:border-[#2563EB] focus:ring-4 focus:ring-[#2563EB]/10" />
               </Field>
@@ -617,7 +608,7 @@ function LoginPage({ onDone, onBack }: { onDone: (returning: boolean) => void; o
             <p className="mt-4 text-center text-xs leading-5 text-slate-400">
               {mode === 'forgot'
                 ? 'سيتم تسجيل الخروج بعد تحديث كلمة السر.'
-                : 'سيصلك رمز تفعيل من 6 أرقام إلى بريدك الإلكتروني بعد إكمال البيانات.'}
+                : 'سيتم إنشاء الحساب وتسجيل الدخول مباشرة باستخدام البريد وكلمة السر.'}
             </p>
           )}
         </div>
@@ -1771,8 +1762,6 @@ function GuaranteeDetailPage({ id, onBack }: { id: string; onBack: () => void })
   const [regPhone, setRegPhone] = useState('');
   const [regPassword, setRegPassword] = useState('');
   const [regConfirmPassword, setRegConfirmPassword] = useState('');
-  const [regOtp, setRegOtp] = useState('');
-  const [regOtpSent, setRegOtpSent] = useState(false);
   const [regBank, setRegBank] = useState('');
   const [regBankAccount, setRegBankAccount] = useState('');
   const [regErr, setRegErr] = useState<string | null>(null);
@@ -1923,8 +1912,6 @@ function GuaranteeDetailPage({ id, onBack }: { id: string; onBack: () => void })
     setRegPhone(normalizePhone(buyerPhone));
     setRegName(g.buyer_name ?? '');
     setRegEmail('');
-    setRegOtp('');
-    setRegOtpSent(false);
     setRegBank((prev) => prev || savedAccount?.bank || '');
     setRegBankAccount((prev) => prev || buyerBankAccount.trim() || savedAccount?.account_number || '');
     setShowBuyerRegister(true);
@@ -1961,17 +1948,9 @@ function GuaranteeDetailPage({ id, onBack }: { id: string; onBack: () => void })
     setRegErr(null);
     setConfirming(true);
     try {
-      if (!regOtpSent) {
-        if (regPassword.length < 6) throw new Error('اختر كلمة سر من 6 أحرف أو أرقام على الأقل.');
-        if (regPassword !== regConfirmPassword) throw new Error('كلمتا السر غير متطابقتين.');
-        await signUpWithPassword({ email: regEmail, password: regPassword, phone: regPhone, name: regName });
-        setRegOtpSent(true);
-        setRegErr('تم إرسال رمز تفعيل من 6 أرقام إلى بريدك الإلكتروني. أدخله لإكمال الدفع.');
-        setConfirming(false);
-        return;
-      }
-      await verifyEmailOtp(regEmail, regOtp);
-      const prof = await syncProfileAfterOtp({ email: regEmail, phone: regPhone, name: regName, createProfile: true });
+      if (regPassword.length < 6) throw new Error('اختر كلمة سر من 6 أحرف أو أرقام على الأقل.');
+      if (regPassword !== regConfirmPassword) throw new Error('كلمتا السر غير متطابقتين.');
+      const prof = await signUpWithPassword({ email: regEmail, password: regPassword, phone: regPhone, name: regName });
       // Persist the entered bank account on the profile so the buyer never
       // has to type it again in future deals.
       if (!myBankAccounts.some((a) => a.account_number === regBankAccount.trim())) {
@@ -2833,19 +2812,6 @@ function GuaranteeDetailPage({ id, onBack }: { id: string; onBack: () => void })
                         className={inputCls}
                       />
                     </Field>
-                    {regOtpSent && (
-                      <Field label="رمز التحقق" icon={<Shield className="h-4 w-4" />}>
-                        <input
-                          value={regOtp}
-                          onChange={(e) => setRegOtp(toEnglishDigits(e.target.value).replace(/\D/g, '').slice(0, 6))}
-                          placeholder="000000"
-                          dir="ltr"
-                          inputMode="numeric"
-                          autoComplete="one-time-code"
-                          className={`${inputCls} text-center tracking-[0.35em]`}
-                        />
-                      </Field>
-                    )}
                     <Field label="اسم البنك (للاسترداد)" icon={<Banknote className="h-4 w-4" />}>
                       <select
                         value={regBank}
@@ -2878,7 +2844,7 @@ function GuaranteeDetailPage({ id, onBack }: { id: string; onBack: () => void })
                       className="w-full inline-flex items-center justify-center gap-2 rounded-lg bg-green-600 px-4 py-3 text-sm font-bold text-white shadow-sm transition hover:bg-green-700 active:scale-[0.99] disabled:opacity-60"
                     >
                       {confirming ? <Loader2 className="h-5 w-5 animate-spin" /> : <CheckCircle2 className="h-5 w-5" />}
-                      {regOtpSent ? 'تأكيد الرمز وإتمام الدفع' : 'إرسال رمز التحقق'}
+                      إتمام التسجيل والدفع
                     </button>
                   </form>
                 </Overlay>

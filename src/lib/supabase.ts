@@ -292,31 +292,11 @@ function validEmail(email: string): string {
   return clean;
 }
 
-async function findProfileByIdentifier(identifier: string): Promise<Profile | null> {
-  const email = validEmail(identifier);
-  const result = await supabase
-    .from('profiles')
-    .select('id, email, phone, display_name, bank, bank_account, created_at')
-    .eq('email', email)
-    .maybeSingle();
-  if (result.error) {
-    console.error('profile auth lookup failed', result.error);
-    throw new Error('تعذّر العثور على الحساب. حاول مرة أخرى.');
-  }
-  return (result.data as Profile | null) ?? null;
-}
-
 export async function signInWithPassword(identifier: string, password: string, remember = true): Promise<{ profile: Profile; returning: boolean }> {
   const email = validEmail(identifier);
   if (!password) throw new Error('أدخل كلمة السر.');
-  let knownProfile: Profile | null = null;
-  try {
-    knownProfile = await findProfileByIdentifier(email);
-  } catch (lookupError) {
-    console.error('profile auth lookup failed', lookupError);
-  }
-  // The password check against Supabase Auth is authoritative; a missing
-  // profile row (e.g. from a failed sign-up save) is repaired after login.
+  // Supabase Auth is authoritative. Profile data is read only after the
+  // authenticated session exists, because profiles is not publicly readable.
   const { data, error } = await supabase.auth.signInWithPassword({ email, password });
   if (error) {
     console.error('password sign-in failed', error);
@@ -326,26 +306,11 @@ export async function signInWithPassword(identifier: string, password: string, r
     throw new Error('بيانات الدخول غير صحيحة. تحقق منها وحاول مرة أخرى.');
   }
   if (!data.user) throw new Error('تعذّر تسجيل الدخول. حاول مرة أخرى.');
-  let profile = knownProfile;
-  if (!profile) {
-    // Missing profile row (failed sign-up save): repair through the
-    // authenticated server-side RPC so the row is keyed to auth.uid().
-    const meta = (data.user.user_metadata ?? {}) as { display_name?: unknown; phone?: unknown };
-    const name = typeof meta.display_name === 'string' && meta.display_name.trim() ? meta.display_name : 'مستخدم جديد';
-    const phone = typeof meta.phone === 'string' ? meta.phone : '';
-    profile = await syncProfileAfterOtp({ email, phone, name, createProfile: true });
-  }
-  persist(profile, remember);
+  const meta = (data.user.user_metadata ?? {}) as { display_name?: unknown; phone?: unknown };
+  const name = typeof meta.display_name === 'string' && meta.display_name.trim() ? meta.display_name : 'مستخدم جديد';
+  const phone = typeof meta.phone === 'string' ? meta.phone : '';
+  const profile = await syncProfileAfterOtp({ email, phone, name, createProfile: true, remember });
   return { profile, returning: true };
-}
-
-export async function sendEmailOtp(email: string, shouldCreateUser: boolean): Promise<void> {
-  const clean = validEmail(email);
-  const { error } = await supabase.auth.signInWithOtp({ email: clean, options: { shouldCreateUser } });
-  if (error) {
-    console.error('email OTP request failed', error);
-    throw new Error(authErrorMessage(error, 'تعذّر إرسال رمز التحقق. حاول مرة أخرى.'));
-  }
 }
 
 export async function signUpWithPassword(input: {
@@ -353,13 +318,13 @@ export async function signUpWithPassword(input: {
   password: string;
   phone?: string;
   name: string;
-}): Promise<void> {
+}): Promise<Profile> {
   const email = validEmail(input.email);
   const name = input.name.replace(/\s+/g, ' ').trim();
   const phone = normalizePhone(input.phone);
   if (!name) throw new Error('يرجى إدخال اسمك الكامل.');
   if (input.password.length < 6) throw new Error('اختر كلمة سر من 6 أحرف أو أرقام على الأقل.');
-  const { error } = await supabase.auth.signUp({
+  const { data, error } = await supabase.auth.signUp({
     email,
     password: input.password,
     options: { data: { display_name: name, phone } },
@@ -372,6 +337,26 @@ export async function signUpWithPassword(input: {
         ? 'كلمة السر ضعيفة وسهلة التخمين. اختر كلمة سر أقوى: 8 أحرف على الأقل مع أرقام وحروف كبيرة وصغيرة.'
         : authErrorMessage(error, 'تعذّر إنشاء الحساب. حاول مرة أخرى.'));
   }
+
+  let user = data.user;
+  if (!data.session) {
+    const signIn = await supabase.auth.signInWithPassword({ email, password: input.password });
+    if (signIn.error || !signIn.data.user) {
+      console.error('new account sign-in failed', signIn.error);
+      throw new Error(signIn.error?.message.toLowerCase().includes('email not confirmed')
+        ? 'تأكيد البريد الإلكتروني مفعّل حالياً في إعدادات الحساب.'
+        : 'تم إنشاء الحساب، لكن تعذّر تسجيل الدخول به الآن. حاول تسجيل الدخول مرة أخرى.');
+    }
+    user = signIn.data.user;
+  }
+
+  if (!user) throw new Error('تعذّر إنشاء الحساب. حاول مرة أخرى.');
+  return syncProfileAfterOtp({
+    email,
+    phone,
+    name,
+    createProfile: true,
+  });
 }
 
 // Supabase rejects passwords found in breach lists with code "weak_password";
@@ -379,22 +364,6 @@ export async function signUpWithPassword(input: {
 function isWeakPasswordError(error: { code?: string; message?: string }): boolean {
   if (error.code === 'weak_password') return true;
   return /weak[\s_-]?password|easy to guess/i.test(error.message ?? '');
-}
-
-export async function verifyEmailOtp(email: string, token: string): Promise<void> {
-  const clean = validEmail(email);
-  const cleanToken = token.trim();
-  if (!/^\d{6}$/.test(cleanToken)) throw new Error('أدخل رمز التحقق المكوّن من 6 أرقام.');
-  // Activation codes from sign-up confirmations verify as "signup"; codes
-  // from a sign-in OTP email verify as "email". Try both so either email
-  // the user received works.
-  const { data, error } = await supabase.auth.verifyOtp({ email: clean, token: cleanToken, type: 'signup' })
-    .then((r) => (r.error ? supabase.auth.verifyOtp({ email: clean, token: cleanToken, type: 'email' }) : r));
-  if (error) {
-    console.error('email OTP verification failed', error);
-    throw new Error(authErrorMessage(error, 'رمز التحقق غير صحيح أو انتهت صلاحيته.'));
-  }
-  if (!data.user) throw new Error('تعذّر تأكيد الحساب. أعد إرسال الرمز وحاول مرة أخرى.');
 }
 
 export async function sendPasswordResetOtp(email: string): Promise<void> {
@@ -428,6 +397,7 @@ export async function syncProfileAfterOtp(input: {
   phone: string;
   name: string;
   createProfile: boolean;
+  remember?: boolean;
 }): Promise<Profile> {
   const cleanEmailValue = cleanEmail(input.email);
   const cleanPhone = normalizePhone(input.phone);
@@ -445,7 +415,7 @@ export async function syncProfileAfterOtp(input: {
   const rows = (data ?? []) as Profile[];
   if (!rows[0]) throw new Error('تعذّر حفظ بيانات الحساب. حاول مرة أخرى.');
   const profile = rows[0];
-  persist(profile, true);
+  persist(profile, input.remember ?? true);
   return profile;
 }
 
