@@ -29,10 +29,11 @@
 - **Signup**: `signUp` with email + user_metadata; profile via `syncProfileForTesting` because `ENABLE_AUTH_VERIFICATION = false` (users go straight to `/home`). With the flag on: OTP via `signInWithOtp` + `verifyOtp`, then RPC `auth_sync_profile`.
 - **Password reset**: `resetPasswordForEmail` → `verifyOtp` (recovery) → `updateUser`. **Logout**: `signOut()` + clearing session storage.
 - `profiles` columns: `id`, `email`, `phone`, `display_name`, `bank`, `bank_account`, `created_at`, **`is_admin` (boolean, default false)**. Legacy `profiles.password` column dropped.
-- **Admin access model**: `profiles.is_admin` flag; single admin account (`hashcaash@gmail.com`, matched case-insensitively). All legacy phone+password admin login logic/credentials removed — Supabase Auth is the only admin auth path. Route guard in `src/App.tsx`: logged-in AND `is_admin === true`.
-- **RLS pattern for protected columns**: `is_admin` is not selectable by app roles, so RLS policies and client checks must NOT read it directly (caused error 42501 on `/home`). Instead a security-definer DB function `current_user_is_admin()` encapsulates the check; the four `guarantees` policies (select/insert/update/delete) were rebuilt to use it, and the Admin page checks admin status via the same function.
+- **Admin access model**: `profiles.is_admin` flag; single admin account (`hashcaash@gmail.com`, matched case-insensitively). All legacy phone+password admin login logic removed — Supabase Auth is the only admin auth path. Route guard in `src/App.tsx`: logged-in AND `is_admin === true`.
+- **RLS pattern for protected columns**: `is_admin` is not selectable by app roles; a security-definer DB function `current_user_is_admin()` encapsulates the check — used by the four `guarantees` policies (select/insert/update/delete) and the Admin page.
 - **Guarantees RLS**: admin can read/update/delete all; regular authenticated users restricted to their own rows; guest payment flow unaffected.
-- **Guarantee/deal schema fixes (recurring root cause — 4 occurrences)**: missing insert columns (`payment_status`, duration fields, phone fields), `duration_days` NOT NULL blocking optional duration, missing `paid_at` column — all fixed via migrations. **Lesson: migrations routinely miss the live project — always verify applied schema before debugging insert/update logic.**
+- **Profile-ID↔auth-UID mismatch fix (major)**: legacy test-mode accounts had `profiles.id` ≠ `auth.uid()`, so RLS (`auth.uid()`-based) rejected guarantee inserts with generic "حدث خطأ أثناء الحفظ". Fixed by remapping each `profiles.id` to the matching auth user's UID; child rows (`guarantees`, `bank_accounts`) followed via FKs now enforced as ON UPDATE CASCADE. All accounts verified linked; no orphaned deals. Rationale: keep RLS strictly `auth.uid()`-based rather than relaxing policies.
+- **Guarantee/deal schema fixes (recurring root cause)**: missing insert columns (`payment_status`, duration fields, phone fields), `duration_days` NOT NULL, missing `paid_at` — fixed via migrations. **Lesson: migrations routinely miss the live project — always verify applied schema before debugging insert/update logic.**
 - WhatsApp usage is support/share buttons only — not auth.
 - Client-side strength meter supplements server password policy; rejections mapped to descriptive Arabic messages. No silent error swallowing.
 - Minimal-touch UI fixes: change only the target element, match shared styles first; typecheck + build as verification gates. Watch Arabic string quoting in DB migrations.
@@ -43,7 +44,7 @@
 - `bank_accounts` and `payment_accounts` RLS still open — tightening proposed but deferred to avoid breaking app flows.
 - Whether `.env` config is abandoned or fallbacks are only a safety net is unresolved.
 - Verification-disabled mode is test-only; real deployment needs re-enabled email/OTP verification with SMTP + custom domain.
-- `syncProfileForTesting` writes with anon privileges — must be disabled before launch.
+- `syncProfileForTesting` writes with anon privileges — must be disabled before launch (it was the original source of the ID-mismatch corruption).
 - Auto-created profile rows for legacy accounts assume signup metadata name/phone suffice.
 - Verify no other pending migrations are unapplied on the live DB (phone-canonicalization migration suspected missing).
 - Single-admin assumption; no admin management UI/audit trail. Admin reads go via normal client session through the safe RPC — no dedicated admin edge function.
