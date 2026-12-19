@@ -13,13 +13,11 @@
 ## Visual design & UX direction
 
 - Errors: clear Arabic messages with the real cause; full details (code/message) to console only. Shared form error styling: light red background, clear border, RTL alignment, screen-reader support.
-- Weak-password rejections surface a specific Arabic message (min 8 chars, digits, upper/lowercase).
 - Auth screens: Sign In, Sign Up, Forgot Password. Password visibility uses independent Eye/EyeOff toggles per field (shared `type="button"` component, keyboard accessible, Arabic aria-labels).
-- Sign-up has a live 4-segment password strength meter (Arabic labels, red/orange/green), only on sign-up.
-- Phone field on sign-up is optional.
-- Buyer flow: logged-in users who pick the buyer role and complete the form go straight to payment confirmation ("تم تأكيد الدفع بنجاح") — the signup modal is shown only to guests/unauthenticated users.
-- Share button on deals shows the counterparty per role: seller sees "شارك مع المشتري", buyer sees "شارك مع البائع" (was previously showing the wrong party).
-- Guarantee creation succeeds from either role (buyer or seller) and appears on `/home` immediately; duration field may be left empty.
+- Sign-up has a live 4-segment password strength meter (Arabic labels, red/orange/green), only on sign-up. Phone field optional.
+- Buyer flow: logged-in users who pick the buyer role and complete the form go straight to payment confirmation ("تم تأكيد الدفع بنجاح" with confirmation time + receipt number) — the signup modal is shown only to guests.
+- Share button on deals shows the counterparty per role: seller sees "شارك مع المشتري", buyer sees "شارك مع البائع".
+- Guarantee creation succeeds from either role and appears on `/home` immediately; duration field optional.
 
 ## Decisions, constraints & rationale
 
@@ -29,10 +27,11 @@
 - **Signup**: `signUp` with email + user_metadata; profile written via `syncProfileForTesting` because `ENABLE_AUTH_VERIFICATION = false` (users go straight to `/home`). With the flag on: OTP via `signInWithOtp` + `verifyOtp`, then RPC `auth_sync_profile`.
 - **Password reset**: `resetPasswordForEmail` → `verifyOtp` (recovery) → `updateUser`. **Logout**: `signOut()` + clearing session storage.
 - `profiles` columns: `id`, `email`, `phone`, `display_name`, `bank`, `bank_account`, `created_at`. Legacy `profiles.password` column dropped via migration. No verification-status column — code-flag only. RPCs restricted to authenticated users.
-- **Guarantee-creation fixes (recurring root cause)**:
-  - Insert was sending columns missing on live DB (`payment_status`, `duration_value`, `duration_unit`, `seller_phone`, `buyer_phone`); fixed via safe migration (`payment_status` defaults "unpaid" with check constraint, duration in hours/days).
-  - Later failure with buyer role: legacy `duration_days` NOT NULL constraint blocked empty duration; migration reapplied, duration now optional.
-  - **Lesson (3rd occurrence): migrations routinely miss the live project — always verify applied schema on the connected project before debugging insert logic.**
+- **Guarantee/deal schema fixes (recurring root cause — 4 occurrences)**:
+  - Insert sent columns missing on live DB (`payment_status`, `duration_value`, `duration_unit`, `seller_phone`, `buyer_phone`); fixed via safe migration (`payment_status` defaults "unpaid" with check constraint, duration in hours/days).
+  - Legacy `duration_days` NOT NULL constraint blocked empty duration; migration reapplied, duration now optional.
+  - Payment confirmation failed because a paid-timestamp column (e.g. `paid_at`) was missing on the live `guarantees` table; column added via migration, confirmation now succeeds.
+  - **Lesson: migrations routinely miss the live project — always verify applied schema on the connected project before debugging insert/update logic.**
 - WhatsApp usage is support/share buttons only — not auth.
 - Client-side strength meter supplements server password policy; rejections mapped to descriptive Arabic messages. No silent error swallowing.
 - Minimal-touch UI fixes: change only the target element, match shared styles first; typecheck + build as verification gates. Watch Arabic string quoting in DB migrations.
