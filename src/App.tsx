@@ -1,4 +1,4 @@
-import { useEffect, useState } from 'react';
+import { useEffect, useRef, useState } from 'react';
 import type { Session } from '@supabase/supabase-js';
 import {
   Shield,
@@ -161,15 +161,20 @@ export default function App() {
   const [admin, setAdmin] = useState<boolean | null>(null);
   const [authReady, setAuthReady] = useState(false);
   const [adminDebug, setAdminDebug] = useState<AdminDebugInfo | null>(null);
+  // Admin status is checked once per logged-in user; session events that keep
+  // the same user (token refresh, revalidation) must not blank the screen.
+  const checkedUserIdRef = useRef<string | null>(null);
 
   useEffect(() => {
     let cancelled = false;
-    let requestId = 0;
 
     async function applySession(session: Session | null): Promise<void> {
-      const currentRequestId = ++requestId;
+      const userId = session?.user?.id ?? null;
+      if (userId && userId === checkedUserIdRef.current) return;
+
       if (!session?.user) {
-        if (!cancelled && currentRequestId === requestId) {
+        checkedUserIdRef.current = null;
+        if (!cancelled) {
           setAdmin(false);
           setAdminDebug(null);
           setAuthReady(true);
@@ -180,7 +185,8 @@ export default function App() {
       setAuthReady(false);
       setAdmin(null);
       const status = await getCurrentUserAdminStatus(session.user);
-      if (cancelled || currentRequestId !== requestId) return;
+      if (cancelled) return;
+      checkedUserIdRef.current = session.user.id;
       setAdmin(status.isAdmin);
       setAuthReady(true);
       setAdminDebug(
@@ -240,6 +246,7 @@ export default function App() {
   }
   if (route.name === 'login') {
     return <LoginPage onDone={(returning) => {
+      checkedUserIdRef.current = null;
       setAdmin(null);
       try { sessionStorage.setItem('dhamin_welcome_back', returning ? '1' : '0'); } catch { /* ignore */ }
       setHash({ name: 'home' });
