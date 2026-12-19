@@ -116,16 +116,76 @@ export interface Profile {
   created_at?: string;
 }
 
-// Reads the caller's admin flag straight from the database. The is_admin
-// column is not granted to app roles, so this RPC-style read goes through a
-// SECURITY DEFINER helper that keeps the column hidden from clients.
-export async function isCurrentUserAdmin(): Promise<boolean> {
-  const { data, error } = await supabase.rpc('current_user_is_admin');
+export interface CurrentUserAdminStatus {
+  userId: string;
+  email: string;
+  isAdmin: boolean;
+  profileExists: boolean;
+  error: string | null;
+}
+
+type AuthenticatedUser = {
+  id: string;
+  email?: string | null;
+  user_metadata?: Record<string, unknown>;
+};
+
+export async function getCurrentUserAdminStatus(user: AuthenticatedUser): Promise<CurrentUserAdminStatus> {
+  const email = user.email?.trim().toLowerCase() ?? '';
+  let profile: Profile | null = null;
+
+  const byId = await supabase
+    .from('profiles')
+    .select('id, email, phone, display_name, bank, bank_account, created_at')
+    .eq('id', user.id)
+    .maybeSingle();
+  if (byId.error) console.error('admin profile lookup by id failed', byId.error);
+  else profile = (byId.data as Profile | null) ?? null;
+
+  if (!profile && email) {
+    const byEmail = await supabase
+      .from('profiles')
+      .select('id, email, phone, display_name, bank, bank_account, created_at')
+      .eq('email', email)
+      .maybeSingle();
+    if (byEmail.error) console.error('admin profile lookup by email failed', byEmail.error);
+    else profile = (byEmail.data as Profile | null) ?? null;
+  }
+
+  if (!profile) {
+    const metadata = user.user_metadata ?? {};
+    const displayName = typeof metadata.display_name === 'string' && metadata.display_name.trim()
+      ? metadata.display_name
+      : 'مستخدم جديد';
+    const phone = typeof metadata.phone === 'string' ? metadata.phone : '';
+    if (!email) {
+      console.error('admin profile sync skipped: authenticated user has no email', { userId: user.id });
+      return { userId: user.id, email, isAdmin: false, profileExists: false, error: 'لا يوجد بريد مرتبط بحساب Auth.' };
+    }
+    try {
+      profile = await syncProfileForTesting({ email, phone, name: displayName });
+    } catch (syncError) {
+      console.error('admin profile sync failed', { userId: user.id, email, syncError });
+      return { userId: user.id, email, isAdmin: false, profileExists: false, error: 'تعذّر إنشاء ملف الحساب في profiles.' };
+    }
+  }
+
+  const { data, error } = await supabase.rpc('current_user_is_admin_by_identity', { p_user_id: user.id });
   if (error) {
-    console.error('admin check failed', error);
+    console.error('admin identity check failed', { userId: user.id, email, error });
+    return { userId: user.id, email, isAdmin: false, profileExists: true, error: 'تعذّر قراءة صلاحية المدير من قاعدة البيانات.' };
+  }
+
+  return { userId: user.id, email, isAdmin: data === true, profileExists: true, error: null };
+}
+
+export async function isCurrentUserAdmin(): Promise<boolean> {
+  const { data, error } = await supabase.auth.getSession();
+  if (error || !data.session?.user) {
+    if (error) console.error('admin session lookup failed', error);
     return false;
   }
-  return data === true;
+  return (await getCurrentUserAdminStatus(data.session.user)).isAdmin;
 }
 
 export interface BankAccount {

@@ -1,4 +1,5 @@
 import { useEffect, useState } from 'react';
+import type { Session } from '@supabase/supabase-js';
 import {
   Shield,
   Plus,
@@ -78,6 +79,7 @@ import {
   normalizePhone,
   phoneVariants,
   isCurrentUserAdmin,
+  getCurrentUserAdminStatus,
   buildWhatsAppLink,
 } from '@/lib/supabase';
 import { formatCurrency, formatAmountInput, formatDate, formatDateTime, formatDuration, countdown } from '@/lib/format';
@@ -89,6 +91,11 @@ type Route =
   | { name: 'home' }
   | { name: 'buyer'; id: string }
   | { name: 'admin' };
+
+type AdminDebugInfo = {
+  userId: string;
+  isAdmin: boolean;
+};
 
 const BANKS_LIST: string[] = [
   'بنك الخرطوم',
@@ -152,23 +159,58 @@ function setHash(route: Route) {
 export default function App() {
   const [route, setRoute] = useState<Route>(parseRoute());
   const [admin, setAdmin] = useState<boolean | null>(null);
+  const [authReady, setAuthReady] = useState(false);
+  const [adminDebug, setAdminDebug] = useState<AdminDebugInfo | null>(null);
 
   useEffect(() => {
-    const session = currentSession();
-    if (!session) {
-      setAdmin(false);
-      return;
+    let cancelled = false;
+    let requestId = 0;
+
+    async function applySession(session: Session | null): Promise<void> {
+      const currentRequestId = ++requestId;
+      if (!session?.user) {
+        if (!cancelled && currentRequestId === requestId) {
+          setAdmin(false);
+          setAdminDebug(null);
+          setAuthReady(true);
+        }
+        return;
+      }
+
+      setAuthReady(false);
+      setAdmin(null);
+      const status = await getCurrentUserAdminStatus(session.user);
+      if (cancelled || currentRequestId !== requestId) return;
+      setAdmin(status.isAdmin);
+      setAuthReady(true);
+      setAdminDebug(
+        !status.isAdmin && status.email === 'hashcaash@gmail.com'
+          ? { userId: status.userId, isAdmin: false }
+          : null,
+      );
     }
 
-    let cancelled = false;
-    (async () => {
-      const result = await isCurrentUserAdmin();
-      if (cancelled) return;
-      setAdmin(result);
-      if (result && parseRoute().name !== 'admin') setHash({ name: 'admin' });
+    void (async () => {
+      const { data, error } = await supabase.auth.getSession();
+      if (error) console.error('auth session lookup failed', error);
+      await applySession(data.session);
     })();
-    return () => { cancelled = true; };
-  }, [route.name]);
+
+    const { data: authListener } = supabase.auth.onAuthStateChange((_event, session) => {
+      void (async () => {
+        await applySession(session);
+      })();
+    });
+
+    return () => {
+      cancelled = true;
+      authListener.subscription.unsubscribe();
+    };
+  }, []);
+
+  useEffect(() => {
+    if (admin === true && route.name !== 'admin') setHash({ name: 'admin' });
+  }, [admin, route.name]);
 
   useEffect(() => {
     const onHash = () => setRoute(parseRoute());
@@ -180,7 +222,7 @@ export default function App() {
     };
   }, []);
 
-  if (currentSession() && (admin === null || (admin === true && route.name !== 'admin'))) {
+  if (!authReady || (currentSession() && admin === null)) {
     return (
       <div dir="rtl" className="flex min-h-screen items-center justify-center bg-slate-100">
         <Loader2 className="h-8 w-8 animate-spin text-brand" />
@@ -188,7 +230,7 @@ export default function App() {
     );
   }
   if (route.name === 'admin') {
-    return <AdminPage onBack={() => setHash({ name: 'home' })} />;
+    return <AdminPage onBack={() => setHash({ name: 'home' })} adminDebug={adminDebug} />;
   }
   if (route.name === 'buyer') {
     return <GuaranteeDetailPage id={route.id} onBack={() => setHash({ name: 'home' })} />;
@@ -203,7 +245,12 @@ export default function App() {
       setHash({ name: 'home' });
     }} onBack={() => setHash({ name: 'welcome' })} />;
   }
-  return <Home onOpenBuyer={(id) => setHash({ name: 'buyer', id })} onLoggedOut={() => setHash({ name: 'login' })} />;
+  return (
+    <>
+      {adminDebug && <AdminDebugLine info={adminDebug} />}
+      <Home onOpenBuyer={(id) => setHash({ name: 'buyer', id })} onLoggedOut={() => setHash({ name: 'login' })} />
+    </>
+  );
 }
 
 /* ---------------- Welcome ---------------- */
@@ -3163,7 +3210,7 @@ function DisputeAlert({
 
 /* ---------------- Admin page ---------------- */
 
-function AdminPage({ onBack }: { onBack: () => void }) {
+function AdminPage({ onBack, adminDebug }: { onBack: () => void; adminDebug: AdminDebugInfo | null }) {
   const [authed, setAuthed] = useState<boolean>(() => Boolean(currentSession()));
   const [isAdmin, setIsAdmin] = useState<boolean | null>(null);
 
@@ -3204,6 +3251,7 @@ function AdminPage({ onBack }: { onBack: () => void }) {
           <Ban className="h-7 w-7" />
         </div>
         <p className="mt-4 text-base font-semibold text-slate-800">هذه الصفحة مخصصة للمدير فقط.</p>
+        {adminDebug && <AdminDebugLine info={adminDebug} />}
         <button onClick={onBack} className="mt-4 rounded-lg bg-brand px-4 py-2 text-sm font-medium text-white hover:bg-brand-dark">
           العودة للرئيسية
         </button>
@@ -3211,6 +3259,18 @@ function AdminPage({ onBack }: { onBack: () => void }) {
     );
   }
   return <AdminDashboard onLogout={logout} />;
+}
+
+function AdminDebugLine({ info }: { info: AdminDebugInfo }) {
+  return (
+    <div
+      dir="ltr"
+      role="status"
+      className="mx-auto my-2 w-fit rounded-lg border border-amber-300 bg-amber-50 px-3 py-2 font-mono text-[11px] text-amber-800"
+    >
+      debug: uid={info.userId} is_admin={String(info.isAdmin)}
+    </div>
+  );
 }
 
 function LegacyAdminDashboard({ onBack, onLogout }: { onBack: () => void; onLogout: () => void }) {
