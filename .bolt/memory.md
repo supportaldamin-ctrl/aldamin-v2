@@ -16,18 +16,20 @@
 - Auth screens: Sign In, Sign Up, Forgot Password. Password visibility uses independent Eye/EyeOff toggles per field (shared `type="button"` component, keyboard accessible, Arabic aria-labels).
 - Sign-up has a live 4-segment password strength meter (Arabic labels, red/orange/green), only on sign-up.
 - Phone field on sign-up is optional. Post-payment buyer registration unified with the normal signup flow.
-- New guarantee creation succeeds and appears on `/home` immediately after saving.
+- Guarantee creation succeeds from either role (buyer or seller) and appears on `/home` immediately; duration field may be left empty.
 
 ## Decisions, constraints & rationale
 
 - Supabase is the sole backend; connection in `src/lib/supabase.ts`, UI in `src/App.tsx`. Tables: `profiles`, `guarantees` (deals), `bank_accounts`, `payment_accounts`.
 - **Email is the sole unique account identifier** (unique index on `lower(email)`); `phone` nullable, contact only. Sign-in via `signInWithPassword`; passwords only in Supabase Auth.
 - **Login flow**: looks up `profiles` by email (`findProfileByIdentifier`); auto-creates missing rows for legacy accounts from signup metadata (`syncProfileForTesting`, test mode). "Remember me" chooses `localStorage` vs `sessionStorage` (`dhamin_session`).
-- **Signup**: `signUp` with email + user_metadata; profile written via `syncProfileForTesting` because `ENABLE_AUTH_VERIFICATION = false` (verification disabled; users go straight to `/home`). With the flag on: OTP via `signInWithOtp` + `verifyOtp`, then RPC `auth_sync_profile`.
+- **Signup**: `signUp` with email + user_metadata; profile written via `syncProfileForTesting` because `ENABLE_AUTH_VERIFICATION = false` (users go straight to `/home`). With the flag on: OTP via `signInWithOtp` + `verifyOtp`, then RPC `auth_sync_profile`.
 - **Password reset**: `resetPasswordForEmail` → `verifyOtp` (recovery) → `updateUser`. **Logout**: `signOut()` + clearing session storage.
 - `profiles` columns: `id`, `email`, `phone`, `display_name`, `bank`, `bank_account`, `created_at`. Legacy `profiles.password` column dropped via migration. No verification-status column — code-flag only. RPCs restricted to authenticated users.
-- **Deals schema fix (guarantee creation failure)**: live DB was missing columns the insert sent (`payment_status`, `duration_value`, `duration_unit`, `seller_phone`, `buyer_phone`) because migrations hadn't been applied to the live project. Fixed via safe migration: `payment_status` defaults to "unpaid" with a check constraint, duration in hours/days. Lesson (repeat of earlier grants issue): **migrations frequently miss the live project — always verify applied migrations/schema on the connected project, not the local history.**
-- Grants fix earlier: `profiles` lacked anon grants on the live project. Same root cause class as above.
+- **Guarantee-creation fixes (recurring root cause)**:
+  - Insert was sending columns missing on live DB (`payment_status`, `duration_value`, `duration_unit`, `seller_phone`, `buyer_phone`); fixed via safe migration (`payment_status` defaults "unpaid" with check constraint, duration in hours/days).
+  - Later failure with buyer role: legacy `duration_days` NOT NULL constraint blocked empty duration; the migration making it optional had not been applied to the live project — reapplied, duration now optional.
+  - **Lesson (3rd occurrence, after the grants issue): migrations routinely miss the live project — always verify applied schema on the connected project before debugging insert logic.**
 - WhatsApp usage is support/share buttons only — not auth.
 - Client-side strength meter supplements server password policy; rejections mapped to descriptive Arabic messages. No silent error swallowing.
 - Minimal-touch UI fixes: change only the target element, match shared styles first; typecheck + build as verification gates. Watch Arabic string quoting in DB migrations.
@@ -40,5 +42,5 @@
 - Verification-disabled mode is test-only; real deployment needs re-enabled email/OTP verification with SMTP + custom domain.
 - `syncProfileForTesting` writes with anon privileges — must be disabled before launch.
 - Auto-created profile rows for legacy accounts assume signup metadata name/phone suffice.
-- Verify no other pending migrations are unapplied on the live DB (the phone-canonicalization migration was also suspected missing).
+- Verify no other pending migrations are unapplied on the live DB (phone-canonicalization migration suspected missing; `duration_days` was confirmed missing).
 - DB verification-status field remains candidate future work.
