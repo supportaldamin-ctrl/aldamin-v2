@@ -1841,17 +1841,49 @@ function GuaranteeDetailPage({ id, onBack }: { id: string; onBack: () => void })
       setPhoneErr('أدخل آخر 5 أرقام فقط من الإيصال.');
       return;
     }
+    // A signed-in user skips account registration entirely: the payment
+    // confirmation is applied directly from their existing profile.
+    if (profile) {
+      void confirmPaidPayment();
+      return;
+    }
     // Payment is confirmed after the buyer completes the mandatory account
     // registration in the next step.
     const savedAccount = primaryBankAccount(myBankAccounts);
     setRegPhone(normalizePhone(buyerPhone));
-    setRegName(profile?.display_name ?? g.buyer_name ?? '');
-    setRegEmail(profile?.email ?? '');
+    setRegName(g.buyer_name ?? '');
+    setRegEmail('');
     setRegOtp('');
     setRegOtpSent(false);
     setRegBank((prev) => prev || savedAccount?.bank || '');
     setRegBankAccount((prev) => prev || buyerBankAccount.trim() || savedAccount?.account_number || '');
     setShowBuyerRegister(true);
+  }
+
+  async function confirmPaidPayment() {
+    if (!g || !profile) return;
+    setConfirming(true);
+    const primary = primaryBankAccount(myBankAccounts);
+    const { data, error: err } = await supabase
+      .from('guarantees')
+      .update({
+        payment_status: 'paid',
+        paid_at: new Date().toISOString(),
+        buyer_phone: normalizePhone(buyerPhone),
+        buyer_bank: primary?.bank ?? g.buyer_bank ?? null,
+        buyer_bank_account: buyerBankAccount.trim() || primary?.account_number || g.buyer_bank_account || null,
+        payment_ref: paymentRef.trim(),
+      })
+      .eq('id', g.id)
+      .select()
+      .single();
+    setConfirming(false);
+    if (err || !data) {
+      console.error('buyer payment confirm failed', err);
+      setPhoneErr('حدث خطأ أثناء تأكيد الدفع. حاول مرة أخرى.');
+      return;
+    }
+    setG(data as Guarantee);
   }
 
   async function submitBuyerRegistration() {
@@ -2087,7 +2119,7 @@ function GuaranteeDetailPage({ id, onBack }: { id: string; onBack: () => void })
 
   const isPaid = g.payment_status === 'paid' || g.payment_status === 'verified' || g.payment_status === 'released';
   const durationText = g.duration_value && g.duration_unit ? formatDuration(Number(g.duration_value), g.duration_unit) : 'غير محددة';
-  const recipientLabel = g.creator_role === 'buyer' ? 'البائع' : 'المشتري';
+  const recipientLabel = role === 'seller' ? 'المشتري' : 'البائع';
   const selectedAccount = accounts.find((a) => a.id === selectedAccountId) ?? accounts.find((a) => a.is_primary) ?? accounts[0] ?? null;
 
   const canCancel =
