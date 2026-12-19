@@ -3137,15 +3137,65 @@ function DisputeAlert({
 
 function AdminPage({ onBack }: { onBack: () => void }) {
   const [authed, setAuthed] = useState<boolean>(() => Boolean(currentSession()));
+  const [isAdmin, setIsAdmin] = useState<boolean | null>(null);
+
+  useEffect(() => {
+    if (!authed) {
+      setIsAdmin(null);
+      return;
+    }
+    let cancelled = false;
+    (async () => {
+      const session = currentSession();
+      if (!session?.email) {
+        if (!cancelled) setIsAdmin(false);
+        return;
+      }
+      const { data, error } = await supabase
+        .from('profiles')
+        .select('is_admin')
+        .eq('email', session.email)
+        .maybeSingle();
+      if (cancelled) return;
+      if (error) {
+        console.error('admin check failed', error);
+        setIsAdmin(false);
+        return;
+      }
+      setIsAdmin(Boolean((data as { is_admin?: boolean } | null)?.is_admin));
+    })();
+    return () => { cancelled = true; };
+  }, [authed]);
 
   function logout() {
     clearSession();
     void supabase.auth.signOut();
     setAuthed(false);
+    setIsAdmin(null);
   }
 
   if (!authed) {
     return <LoginPage onDone={() => setAuthed(true)} onBack={onBack} />;
+  }
+  if (isAdmin === null) {
+    return (
+      <div dir="rtl" className="flex min-h-screen items-center justify-center bg-slate-100">
+        <Loader2 className="h-8 w-8 animate-spin text-brand" />
+      </div>
+    );
+  }
+  if (!isAdmin) {
+    return (
+      <div dir="rtl" className="flex min-h-screen flex-col items-center justify-center bg-slate-100 p-6 text-center">
+        <div className="flex h-14 w-14 items-center justify-center rounded-2xl bg-gray-100 text-red-600">
+          <Ban className="h-7 w-7" />
+        </div>
+        <p className="mt-4 text-base font-semibold text-slate-800">هذه الصفحة مخصصة للمدير فقط.</p>
+        <button onClick={onBack} className="mt-4 rounded-lg bg-brand px-4 py-2 text-sm font-medium text-white hover:bg-brand-dark">
+          العودة للرئيسية
+        </button>
+      </div>
+    );
   }
   return <AdminDashboard onBack={onBack} onLogout={logout} />;
 }
