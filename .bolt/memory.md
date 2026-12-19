@@ -3,7 +3,7 @@
 ## Product intent & audience
 
 - Vite + React app ("الضامن") backed by Supabase — a deals/guarantees platform with user profiles, bank accounts, and payment accounts.
-- Arabic-speaking audience; all UI and user-facing messages in Arabic. RTL layout throughout. Key routes: `/home`, deals pages, admin.
+- Arabic-speaking audience; all UI and user-facing messages in Arabic. RTL layout. Key routes: `/home`, deals pages, admin.
 
 ## Brand personality & voice
 
@@ -13,23 +13,24 @@
 
 - Errors: clear Arabic messages with the real cause; full details (code/message) to console only. Shared form error styling: light red background, clear border, RTL alignment, screen-reader support.
 - Weak-password rejections surface a specific Arabic message (min 8 chars, digits, upper/lowercase).
-- Auth screens have three modes: Sign In, Sign Up, Forgot Password. Password visibility uses independent Eye/EyeOff toggles per field (shared `type="button"` component, keyboard accessible, Arabic aria-labels).
+- Auth screens: Sign In, Sign Up, Forgot Password. Password visibility uses independent Eye/EyeOff toggles per field (shared `type="button"` component, keyboard accessible, Arabic aria-labels).
 - Sign-up has a live 4-segment password strength meter (Arabic labels, red/orange/green), only on sign-up.
-- Phone field on sign-up is optional (copy no longer claims it is mandatory).
-- Post-payment buyer registration unified with the normal signup flow.
+- Phone field on sign-up is optional. Post-payment buyer registration unified with the normal signup flow.
+- New guarantee creation succeeds and appears on `/home` immediately after saving.
 
 ## Decisions, constraints & rationale
 
-- Supabase is the sole backend store; connection in `src/lib/supabase.ts`, UI in `src/App.tsx`. Tables: `profiles`, `guarantees`, `bank_accounts`, `payment_accounts`.
-- **Email is the sole unique account identifier** (unique index on `lower(email)`); `phone` nullable and used for contact only; sign-in is email+password via `signInWithPassword`. Passwords live only in Supabase Auth.
-- **Login flow**: looks up the `profiles` row by email (`findProfileByIdentifier`); if auth succeeds but the row is missing (legacy partial accounts), it is auto-created from signup metadata (`syncProfileForTesting` in test mode). "Remember me" chooses `localStorage` vs `sessionStorage` (`dhamin_session` key).
-- **Signup**: `signUp` with email + user_metadata (name/phone); profile row written via `syncProfileForTesting` because `ENABLE_AUTH_VERIFICATION = false` (email/OTP verification temporarily disabled; users go straight to `/home`). With the flag on: OTP via `signInWithOtp` + `verifyOtp`, then RPC `auth_sync_profile`.
-- **Password reset**: `resetPasswordForEmail` → `verifyOtp` (type `recovery`) → `updateUser`. **Logout**: `signOut()` + clearing session storage.
-- `profiles` columns now: `id`, `email`, `phone`, `display_name`, `bank`, `bank_account`, `created_at`. **Legacy `profiles.password` column has been dropped** via migration (verified column was empty and had no dependencies first). No verification-status column in DB — verification is code-flag controlled only. RPCs `auth_sync_profile` / `auth_update_profile` restricted to authenticated users.
-- Grants fix earlier: live project's `profiles` lacked anon grants (migrations had gone to an old project); restricted column grants + demo-mode policies applied. Lesson: verify schema/grants on the actual connected project.
-- WhatsApp usage is support/share buttons only — not auth. Old hashed-password migration files remain but their DB functions are removed (and the column itself is now gone).
-- Client-side strength meter supplements the server password policy; rejections mapped to descriptive Arabic messages. No silent error swallowing.
-- Minimal-touch UI fixes: change only the target element, match shared styles first; typecheck + build are verification gates. Watch Arabic string quoting in DB migrations.
+- Supabase is the sole backend; connection in `src/lib/supabase.ts`, UI in `src/App.tsx`. Tables: `profiles`, `guarantees` (deals), `bank_accounts`, `payment_accounts`.
+- **Email is the sole unique account identifier** (unique index on `lower(email)`); `phone` nullable, contact only. Sign-in via `signInWithPassword`; passwords only in Supabase Auth.
+- **Login flow**: looks up `profiles` by email (`findProfileByIdentifier`); auto-creates missing rows for legacy accounts from signup metadata (`syncProfileForTesting`, test mode). "Remember me" chooses `localStorage` vs `sessionStorage` (`dhamin_session`).
+- **Signup**: `signUp` with email + user_metadata; profile written via `syncProfileForTesting` because `ENABLE_AUTH_VERIFICATION = false` (verification disabled; users go straight to `/home`). With the flag on: OTP via `signInWithOtp` + `verifyOtp`, then RPC `auth_sync_profile`.
+- **Password reset**: `resetPasswordForEmail` → `verifyOtp` (recovery) → `updateUser`. **Logout**: `signOut()` + clearing session storage.
+- `profiles` columns: `id`, `email`, `phone`, `display_name`, `bank`, `bank_account`, `created_at`. Legacy `profiles.password` column dropped via migration. No verification-status column — code-flag only. RPCs restricted to authenticated users.
+- **Deals schema fix (guarantee creation failure)**: live DB was missing columns the insert sent (`payment_status`, `duration_value`, `duration_unit`, `seller_phone`, `buyer_phone`) because migrations hadn't been applied to the live project. Fixed via safe migration: `payment_status` defaults to "unpaid" with a check constraint, duration in hours/days. Lesson (repeat of earlier grants issue): **migrations frequently miss the live project — always verify applied migrations/schema on the connected project, not the local history.**
+- Grants fix earlier: `profiles` lacked anon grants on the live project. Same root cause class as above.
+- WhatsApp usage is support/share buttons only — not auth.
+- Client-side strength meter supplements server password policy; rejections mapped to descriptive Arabic messages. No silent error swallowing.
+- Minimal-touch UI fixes: change only the target element, match shared styles first; typecheck + build as verification gates. Watch Arabic string quoting in DB migrations.
 - Env values never recorded in memory; hardcoded Supabase fallbacks exist after `.env` loading failed in preview; `.env` optional.
 
 ## Open questions & assumptions
@@ -37,6 +38,7 @@
 - RLS loose for production: `profiles` grants are demo-mode; other tables may allow anonymous read/write — tightening proposed, not yet approved.
 - Whether `.env` config is abandoned or fallbacks are only a safety net is unresolved.
 - Verification-disabled mode is test-only; real deployment needs re-enabled email/OTP verification with SMTP + custom domain.
-- `syncProfileForTesting` writes to `profiles` with anon privileges — must be disabled before launch.
-- Auto-created profile rows for legacy accounts assume name/phone from signup metadata suffice.
-- Adding a DB verification-status field is a candidate future work (the password-column cleanup is done).
+- `syncProfileForTesting` writes with anon privileges — must be disabled before launch.
+- Auto-created profile rows for legacy accounts assume signup metadata name/phone suffice.
+- Verify no other pending migrations are unapplied on the live DB (the phone-canonicalization migration was also suspected missing).
+- DB verification-status field remains candidate future work.
