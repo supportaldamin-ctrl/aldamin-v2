@@ -2,10 +2,10 @@ import { createClient } from '@supabase/supabase-js';
 
 // Fallbacks keep the preview alive when Vite starts before .env is picked up;
 // these are the public URL and anon key, safe to ship to the browser.
-const supabaseUrl = import.meta.env.VITE_SUPABASE_URL ?? 'https://uixdgdchxckarvftplcc.supabase.co';
+const supabaseUrl = import.meta.env.VITE_SUPABASE_URL ?? 'https://iranaxuavpovfsmaikek.supabase.co';
 const supabaseAnonKey =
   import.meta.env.VITE_SUPABASE_ANON_KEY ??
-  'eyJhbGciOiJIUzI1NiIsInR5cCI6IkpXVCJ9.eyJpc3MiOiJzdXBhYmFzZSIsInJlZiI6InVpeGRnZGNoeGNrYXJ2ZnRwbGNjIiwicm9sZSI6ImFub24iLCJpYXQiOjE3OTc1ODg2NTcsImV4cCI6MjExMzE2NDY1N30.gS0CyMPKxZmIzgD_YTkLXBHSznOfQ4VOa_jIYe6WfC8';
+  'eyJhbGciOiJIUzI1NiIsInR5cCI6IkpXVCJ9.eyJpc3MiOiJpcmFuYXh1YXZwb3Zmc21haWtlayIsInJvbGUiOiJhbm9uIiwiaWF0IjoxNzk3NTkyNDYzLCJleHAiOjIxMTMxNjg0NjN9.4bVv0RMT9PfVLXc9Z247sOUn2cJHwM-vLSh7xpGc1Zs';
 
 export const supabase = createClient(supabaseUrl, supabaseAnonKey);
 
@@ -300,6 +300,9 @@ export async function signInWithPassword(identifier: string, password: string, r
   const { data, error } = await supabase.auth.signInWithPassword({ email, password });
   if (error) {
     console.error('password sign-in failed', error);
+    if (error.message.toLowerCase().includes('failed to fetch')) {
+      throw new Error('تعذّر الاتصال بخدمة تسجيل الدخول. تحقق من اتصال الإنترنت وحاول مرة أخرى.');
+    }
     if (error.message.toLowerCase().includes('email not confirmed')) {
       throw new Error('يرجى تأكيد بريدك الإلكتروني أولاً.');
     }
