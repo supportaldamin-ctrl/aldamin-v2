@@ -1,14 +1,9 @@
 import { createClient } from '@supabase/supabase-js';
 
-// Fallbacks keep the preview alive when Vite starts before .env is picked up;
-// these are the public URL and anon key, safe to ship to the browser.
-const supabaseUrl = import.meta.env.VITE_SUPABASE_URL ?? 'https://iranaxuavpovfsmaikek.supabase.co';
-const supabaseAnonKey =
-  import.meta.env.VITE_SUPABASE_ANON_KEY ??
-  'eyJhbGciOiJIUzI1NiIsInR5cCI6IkpXVCJ9.eyJpc3MiOiJpcmFuYXh1YXZwb3Zmc21haWtlayIsInJvbGUiOiJhbm9uIiwiaWF0IjoxNzk3NTkyNDYzLCJleHAiOjIxMTMxNjg0NjN9.4bVv0RMT9PfVLXc9Z247sOUn2cJHwM-vLSh7xpGc1Zs';
+const supabaseUrl = import.meta.env.VITE_SUPABASE_URL;
+const supabaseAnonKey = import.meta.env.VITE_SUPABASE_ANON_KEY;
 
 export const supabase = createClient(supabaseUrl, supabaseAnonKey);
-
 export type GuaranteeStatus = 'active' | 'completed' | 'disputed';
 export type PaymentStatus = 'unpaid' | 'paid' | 'verified' | 'released' | 'refunded';
 export type DurationUnit = 'hours' | 'days';
