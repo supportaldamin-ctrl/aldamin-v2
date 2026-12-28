@@ -647,14 +647,30 @@ function Home({ onOpenBuyer, onLoggedOut }: { onOpenBuyer: (id: string) => void;
     } catch { /* ignore */ }
   }, []);
 
-  useEffect(() => {
-    if (!profile) {
-      onLoggedOut();
+useEffect(() => {
+  let cancelled = false;
+  (async () => {
+    if (profile) {
+      load();
       return;
     }
-    load();
-    // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, []);
+    const { data } = await supabase.auth.getSession();
+    if (cancelled) return;
+    const synced = currentSession();
+    if (data.session && synced) {
+      setProfile(synced);
+      load();
+      return;
+    }
+    if (!data.session) {
+      onLoggedOut();
+    }
+  })();
+  return () => {
+    cancelled = true;
+  };
+  // eslint-disable-next-line react-hooks/exhaustive-deps
+}, []);
 
   function newGuarantee() {
     if (!profile) {
