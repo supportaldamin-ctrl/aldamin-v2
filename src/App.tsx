@@ -648,29 +648,13 @@ function Home({ onOpenBuyer, onLoggedOut }: { onOpenBuyer: (id: string) => void;
   }, []);
 
 useEffect(() => {
-  let cancelled = false;
-  (async () => {
-    if (profile) {
-      load();
-      return;
-    }
-    const { data } = await supabase.auth.getSession();
-    if (cancelled) return;
-    const synced = currentSession();
-    if (data.session && synced) {
-      setProfile(synced);
-      load();
-      return;
-    }
-    if (!data.session) {
+    if (!profile) {
       onLoggedOut();
+      return;
     }
-  })();
-  return () => {
-    cancelled = true;
-  };
-  // eslint-disable-next-line react-hooks/exhaustive-deps
-}, []);
+    load();
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, []);
 
   function newGuarantee() {
     if (!profile) {
