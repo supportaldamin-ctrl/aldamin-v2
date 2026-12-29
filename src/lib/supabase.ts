@@ -328,6 +328,7 @@ export async function signUpWithPassword(input: {
   password: string;
   phone?: string;
   name: string;
+  remember?: boolean;
 }): Promise<Profile> {
   const email = validEmail(input.email);
   const name = input.name.replace(/\s+/g, ' ').trim();
@@ -366,6 +367,7 @@ export async function signUpWithPassword(input: {
     phone,
     name,
     createProfile: true,
+    remember: input.remember ?? true,
   });
 }
 
@@ -429,6 +431,32 @@ export async function syncProfileAfterOtp(input: {
   return profile;
 }
 
+export async function syncCurrentUserProfile(): Promise<Profile | null> {
+  const { data, error } = await supabase.auth.getSession();
+  if (error) {
+    console.error('current auth session lookup failed', error);
+    throw new Error('تعذّر استعادة جلسة الحساب. حاول تحديث الصفحة.');
+  }
+  const user = data.session?.user;
+  if (!user) return null;
+
+  const email = user.email?.trim().toLowerCase() ?? '';
+  if (!email) throw new Error('لا يوجد بريد مرتبط بحساب المصادقة.');
+  const metadata = (user.user_metadata ?? {}) as { display_name?: unknown; phone?: unknown };
+  const name = typeof metadata.display_name === 'string' && metadata.display_name.trim()
+    ? metadata.display_name
+    : 'مستخدم جديد';
+  const phone = typeof metadata.phone === 'string' ? metadata.phone : '';
+
+  return syncProfileAfterOtp({
+    email,
+    phone,
+    name,
+    createProfile: true,
+    remember: shouldRememberSession(),
+  });
+}
+
 // Server-side profile save (display name + bank details). Passwords are
 // never writable from the client, so this goes through a narrow RPC.
 export async function updateProfileDetails(p: {
@@ -479,6 +507,14 @@ export function currentSession(): Profile | null {
 export function clearSession() {
   localStorage.removeItem(SESSION_KEY);
   sessionStorage.removeItem(SESSION_KEY);
+}
+
+function shouldRememberSession(): boolean {
+  try {
+    return localStorage.getItem(SESSION_KEY) !== null || sessionStorage.getItem(SESSION_KEY) === null;
+  } catch {
+    return true;
+  }
 }
 
 function persist(p: Profile, remember: boolean) {

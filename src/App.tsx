@@ -75,6 +75,7 @@ import {
   phoneVariants,
   isCurrentUserAdmin,
   getCurrentUserAdminStatus,
+  syncCurrentUserProfile,
   buildWhatsAppLink,
 } from '@/lib/supabase';
 import { formatCurrency, formatAmountInput, formatDate, formatDateTime, formatDuration, countdown } from '@/lib/format';
@@ -209,6 +210,33 @@ export default function App() {
     };
   }, []);
 
+  async function finishAuthentication(returning: boolean): Promise<void> {
+    checkedUserIdRef.current = null;
+    setAdmin(null);
+    setAuthReady(false);
+    try { sessionStorage.setItem('dhamin_welcome_back', returning ? '1' : '0'); } catch { /* ignore */ }
+
+    const { data, error } = await supabase.auth.getSession();
+    if (error || !data.session?.user) {
+      if (error) console.error('post-login session lookup failed', error);
+      setAdmin(false);
+      setAuthReady(true);
+      setHash({ name: 'login' });
+      return;
+    }
+
+    const status = await getCurrentUserAdminStatus(data.session.user);
+    checkedUserIdRef.current = data.session.user.id;
+    setAdmin(status.isAdmin);
+    setAdminDebug(
+      !status.isAdmin && status.email === 'hashcaash@gmail.com'
+        ? { userId: status.userId, isAdmin: false }
+        : null,
+    );
+    setAuthReady(true);
+    setHash({ name: status.isAdmin ? 'admin' : 'home' });
+  }
+
   useEffect(() => {
     if (admin === true && route.name !== 'admin') setHash({ name: 'admin' });
   }, [admin, route.name]);
@@ -240,12 +268,7 @@ export default function App() {
     return <Welcome onStart={() => setHash({ name: 'login' })} />;
   }
   if (route.name === 'login') {
-    return <LoginPage onDone={(returning) => {
-      checkedUserIdRef.current = null;
-      setAdmin(null);
-      try { sessionStorage.setItem('dhamin_welcome_back', returning ? '1' : '0'); } catch { /* ignore */ }
-      setHash({ name: 'home' });
-    }} onBack={() => setHash({ name: 'welcome' })} />;
+    return <LoginPage onDone={finishAuthentication} onBack={() => setHash({ name: 'welcome' })} />;
   }
   return (
     <>
@@ -432,7 +455,7 @@ function PasswordStrengthMeter({ password }: { password: string }) {
   );
 }
 
-function LoginPage({ onDone, onBack }: { onDone: (returning: boolean) => void; onBack: () => void }) {
+function LoginPage({ onDone, onBack }: { onDone: (returning: boolean) => void | Promise<void>; onBack: () => void }) {
   const [mode, setMode] = useState<'login' | 'register' | 'forgot'>('login');
   const [identifier, setIdentifier] = useState('');
   const [email, setEmail] = useState('');
@@ -468,7 +491,7 @@ function LoginPage({ onDone, onBack }: { onDone: (returning: boolean) => void; o
         if (!identifier.trim()) throw new Error('أدخل بريدك الإلكتروني.');
         if (!password) throw new Error('أدخل كلمة السر.');
         const result = await signInWithPassword(identifier, password, rememberMe);
-        onDone(result.returning);
+        await onDone(result.returning);
         return;
       }
 
@@ -476,8 +499,8 @@ function LoginPage({ onDone, onBack }: { onDone: (returning: boolean) => void; o
         if (!signupReady) throw new Error('أكمل الاسم والبريد وكلمتي السر أولاً.');
         if (password.length < 6) throw new Error('اختر كلمة سر من 6 أحرف أو أرقام على الأقل.');
         if (password !== confirmPassword) throw new Error('كلمتا السر غير متطابقتين.');
-        await signUpWithPassword({ email, password, phone, name });
-        onDone(false);
+        await signUpWithPassword({ email, password, phone, name, remember: rememberMe });
+        await onDone(false);
         return;
       }
 
@@ -648,11 +671,34 @@ function Home({ onOpenBuyer, onLoggedOut }: { onOpenBuyer: (id: string) => void;
   }, []);
 
 useEffect(() => {
-    if (!profile) {
-      onLoggedOut();
-      return;
-    }
-    load();
+    let cancelled = false;
+    void (async () => {
+      const savedProfile = currentSession();
+      try {
+        const syncedProfile = await syncCurrentUserProfile();
+        if (cancelled) return;
+        const nextProfile = syncedProfile ?? savedProfile;
+        if (!nextProfile) {
+          onLoggedOut();
+          return;
+        }
+        setProfile(nextProfile);
+        await load(nextProfile);
+      } catch (ex) {
+        if (cancelled) return;
+        console.error('home profile sync failed', ex);
+        if (savedProfile) {
+          setProfile(savedProfile);
+          await load(savedProfile);
+        } else {
+          setLoading(false);
+          setError('تعذّر مزامنة الحساب. حاول تحديث الصفحة.');
+        }
+      }
+    })();
+    return () => {
+      cancelled = true;
+    };
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, []);
 
@@ -674,29 +720,29 @@ useEffect(() => {
     onLoggedOut();
   }
 
-  async function load() {
-    if (!profile) return;
+  async function load(profileToLoad: Profile | null = profile) {
+    if (!profileToLoad) return;
     setLoading(true);
     setError(null);
     const [createdRes, buyerRes, sellerRes, accRes] = await Promise.all([
       supabase
         .from('guarantees')
         .select('*')
-        .eq('profile_id', profile.id)
+        .eq('profile_id', profileToLoad.id)
         .order('created_at', { ascending: false }),
       supabase
         .from('guarantees')
         .select('*')
-        .in('buyer_phone', phoneVariants(profile.phone))
-        .neq('profile_id', profile.id)
+        .in('buyer_phone', phoneVariants(profileToLoad.phone))
+        .neq('profile_id', profileToLoad.id)
         .order('created_at', { ascending: false }),
       supabase
         .from('guarantees')
         .select('*')
-        .in('seller_phone', phoneVariants(profile.phone))
-        .neq('profile_id', profile.id)
+        .in('seller_phone', phoneVariants(profileToLoad.phone))
+        .neq('profile_id', profileToLoad.id)
         .order('created_at', { ascending: false }),
-      fetchBankAccounts(profile.id),
+      fetchBankAccounts(profileToLoad.id),
     ]);
     if (createdRes.error) {
       console.error('guarantees query failed', { created: createdRes.error, buyer: buyerRes.error, seller: sellerRes.error });
@@ -1743,7 +1789,7 @@ function GuaranteeDetailPage({ id, onBack }: { id: string; onBack: () => void })
   const [g, setG] = useState<Guarantee | null>(null);
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState<string | null>(null);
-  const [profile] = useState<Profile | null>(() => currentSession());
+  const [profile, setProfile] = useState<Profile | null>(() => currentSession());
   const [role, setRole] = useState<ViewerRole>('buyer');
   const [accounts, setAccounts] = useState<PaymentAccount[]>([]);
   const [selectedAccountId, setSelectedAccountId] = useState<string>('');
@@ -1781,7 +1827,7 @@ function GuaranteeDetailPage({ id, onBack }: { id: string; onBack: () => void })
   // Auto-close in seller's favor once the 24h receipt window lapses
   const [autoCloseChecked, setAutoCloseChecked] = useState(false);
 
-  async function load() {
+  async function load(profileForPage: Profile | null = profile) {
     setLoading(true);
     setError(null);
     const { data, error: err } = await supabase
@@ -1797,23 +1843,23 @@ function GuaranteeDetailPage({ id, onBack }: { id: string; onBack: () => void })
     else {
       const row = data as Guarantee;
       setG(row);
-      setBuyerPhone(row.buyer_phone ?? profile?.phone ?? '');
+      setBuyerPhone(row.buyer_phone ?? profileForPage?.phone ?? '');
       setBuyerEvidence(row.buyer_evidence ?? '');
       setSellerEvidence(row.seller_evidence ?? '');
       // Determine role; a viewer who is neither party nor creator (e.g. the
       // buyer opening the shared link before signing in) is treated as buyer.
-      const detected = detectRole(row, profile?.phone);
+      const detected = detectRole(row, profileForPage?.phone);
       if (detected) {
         setRole(detected);
-      } else if (profile && row.profile_id === profile.id) {
+      } else if (profileForPage && row.profile_id === profileForPage.id) {
         setRole(row.creator_role === 'buyer' ? 'buyer' : 'seller');
       } else {
         setRole('buyer');
       }
     }
     // My registered bank accounts (profile-level, the only place they are managed)
-    if (profile) {
-      const mine = await fetchBankAccounts(profile.id);
+    if (profileForPage) {
+      const mine = await fetchBankAccounts(profileForPage.id);
       setMyBankAccounts(mine);
       const minePrimary = primaryBankAccount(mine);
       if (minePrimary) {
@@ -1841,7 +1887,25 @@ function GuaranteeDetailPage({ id, onBack }: { id: string; onBack: () => void })
     new Date(g.receipt_deadline).getTime() <= Date.now();
 
   useEffect(() => {
-    load();
+    let cancelled = false;
+    void (async () => {
+      const savedProfile = currentSession();
+      try {
+        const syncedProfile = await syncCurrentUserProfile();
+        if (cancelled) return;
+        const nextProfile = syncedProfile ?? savedProfile;
+        setProfile(nextProfile);
+        await load(nextProfile);
+      } catch (ex) {
+        if (cancelled) return;
+        console.error('guarantee profile sync failed', ex);
+        await load(savedProfile);
+        if (!cancelled) setError('تعذّرت مزامنة الحساب. يمكنك تحديث الصفحة والمحاولة مرة أخرى.');
+      }
+    })();
+    return () => {
+      cancelled = true;
+    };
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [id]);
 
@@ -1950,7 +2014,7 @@ function GuaranteeDetailPage({ id, onBack }: { id: string; onBack: () => void })
     try {
       if (regPassword.length < 6) throw new Error('اختر كلمة سر من 6 أحرف أو أرقام على الأقل.');
       if (regPassword !== regConfirmPassword) throw new Error('كلمتا السر غير متطابقتين.');
-      const prof = await signUpWithPassword({ email: regEmail, password: regPassword, phone: regPhone, name: regName });
+      const prof = await signUpWithPassword({ email: regEmail, password: regPassword, phone: regPhone, name: regName, remember: true });
       // Persist the entered bank account on the profile so the buyer never
       // has to type it again in future deals.
       if (!myBankAccounts.some((a) => a.account_number === regBankAccount.trim())) {
