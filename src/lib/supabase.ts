@@ -1,13 +1,21 @@
 import { createClient } from '@supabase/supabase-js';
 
 const supabaseUrl =
-  import.meta.env.VITE_SUPABASE_URL ?? 'https://iranaxuavpovfsmaikek.supabase.co';
+  import.meta.env.VITE_SUPABASE_URL ?? 'https://aikxazitjtbsxejjuczu.supabase.co';
 
 const supabaseAnonKey =
   import.meta.env.VITE_SUPABASE_ANON_KEY ??
-  'eyJhbGciOiJIUzI1NiIsInR5cCI6IkpXVCJ9.eyJpc3MiOiJzdXBhYmFzZSIsInJlZiI6ImlyYW5heHVhdnBvdnNtbWFpa2VrIiwicm9sZSI6ImFub24iLCJpYXQiOjE3Njk4MTY0NzQsImV4cCI6MjA4NTM5MjQ3NH0.4bVv0RMT9PfVLXc9Z247sOUn2cJHWM-vLSh7xpGc1Zs';
+  'sb_publishable_03H1FCj3RZEozMDzNs4aEQ_ezmqVl5N';
 
-export const supabase = createClient(supabaseUrl, supabaseAnonKey);
+export const supabase = createClient(supabaseUrl, supabaseAnonKey, {
+  auth: {
+    storageKey: 'aldamin-v2-auth',
+    persistSession: true,
+    autoRefreshToken: true,
+    detectSessionInUrl: true,
+    lock: async (_name, _acquireTimeout, fn) => await fn(),
+  },
+});
 export type GuaranteeStatus = 'active' | 'completed' | 'disputed';
 export type PaymentStatus = 'unpaid' | 'paid' | 'verified' | 'released' | 'refunded';
 export type DurationUnit = 'hours' | 'days';
