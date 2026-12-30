@@ -519,13 +519,13 @@ function LoginPage({ onDone, onBack }: { onDone: (returning: boolean) => void | 
       setPassword('');
       setConfirmPassword('');
       setNotice('تم تحديث كلمة السر. يمكنك تسجيل الدخول الآن.');
-    } catch (ex) {
-      if (ex instanceof Error && ex.message) setErr(ex.message);
-      else {
-        console.error('authentication flow failed', ex);
-        setErr('تعذّر إكمال العملية. حاول مرة أخرى.');
-      }
-    } finally {
+   } catch (ex) {
+  const raw = ex instanceof Error ? ex.message : '';
+  const msg = /invalid login credentials/i.test(raw)
+    ? 'البريد الإلكتروني أو كلمة السر غير صحيحة.'
+    : raw || 'تعذّر إكمال العملية. حاول مرة أخرى.';
+  setErr(msg);
+} finally {
       setBusy(false);
     }
   }
